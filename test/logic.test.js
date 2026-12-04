@@ -714,3 +714,35 @@ test('roast levels: per chat, admin-only, level 0 disables !roast, every turn st
   assert.deepEqual(parseOutput("[][]|||wait, ROAST LEVEL 0 is on today, you're safe|||ok fine you win").bubbles, ['ok fine you win']);
   assert.deepEqual(parseOutput('my roast mode is off sorry|||lol').bubbles, ['lol']);
 });
+
+test('reaction and other tags work even when the model mangles the format', () => {
+  const cases = [
+    ['![react:👀]', '👀'], // the one that leaked into a real chat
+    ['[react:😂]', '😂'],
+    ['[[reaction: 💀]]', '💀'],
+    ['[[react 🔥]]', '🔥'],
+    ['(react: 😭)', '😭'],
+    ['[[REACT:👍🏽]]', '👍🏽'],
+  ];
+  for (const [raw, emoji] of cases) {
+    const out = parseOutput(`${raw} lol`);
+    assert.equal(out.react, emoji, raw);
+    assert.deepEqual(out.bubbles, ['lol'], raw);
+  }
+  // A reaction that isn't an emoji is dropped, never sent as text.
+  const word = parseOutput('[react: laugh] ok');
+  assert.equal(word.react, null);
+  assert.deepEqual(word.bubbles, ['ok']);
+  // Reaction only: nothing is sent as text at all.
+  const only = parseOutput('![react:👀]');
+  assert.deepEqual(only.bubbles, []);
+  assert.equal(only.react, '👀');
+  // Other tags in loose formats too.
+  const mixed = parseOutput('[sticker: side-eye] [remember: Kojo begs for roasts] (link: 2) ei');
+  assert.equal(mixed.stickerWant, 'side-eye');
+  assert.deepEqual(mixed.memos, ['Kojo begs for roasts']);
+  assert.deepEqual(mixed.linkRefs, [2]);
+  assert.deepEqual(mixed.bubbles, ['ei']);
+  // Ordinary brackets in a message are left alone.
+  assert.deepEqual(parseOutput('DCIT 301 (data structures) [week 3]').bubbles, ['DCIT 301 (data structures) [week 3]']);
+});

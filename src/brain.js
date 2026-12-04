@@ -216,11 +216,33 @@ export function humanize(text) {
 const SETTINGS_LEAK = /\b(roast(ing)? level|chaos level|spicy ?mode|roast ?mode|18\+ (is )?(on|off)|flirt (is )?off|system prompt|my instructions)\b/i;
 
 /**
+ * Models don't always write the tags exactly as asked: seen in the wild
+ * "![react:👀]", and variants like "[reaction: 😂]", "[[react 😂]]",
+ * "(sticker: side-eye)". Rewrite all of them to the canonical [[kind:value]]
+ * form so they're acted on instead of leaking into the chat as text.
+ */
+export function normalizeTags(text) {
+  return String(text ?? '').replace(
+    /!?(?:\[{1,2}|\()\s*(react(?:ion)?|sticker|remember|link)\b\s*[:=]?\s*([^\[\]()]*?)\s*(?:\]{1,2}|\))/gi,
+    (_, kind, value) => {
+      const k = kind.toLowerCase().startsWith('react') ? 'react' : kind.toLowerCase();
+      return `[[${k}:${value}]]`;
+    },
+  );
+}
+
+/** The first emoji in a string (with its modifiers), or null. */
+export function firstEmoji(value) {
+  const match = String(value ?? '').match(/\p{Extended_Pictographic}(?:️|‍\p{Extended_Pictographic}|[\u{1F3FB}-\u{1F3FF}])*/u);
+  return match ? match[0] : null;
+}
+
+/**
  * Split raw model output into what gets sent.
  * Returns { pass, bubbles, react, stickerWant, linkRefs, memos }.
  */
 export function parseOutput(raw) {
-  let text = String(raw ?? '');
+  let text = normalizeTags(String(raw ?? ''));
   if (text.includes(PASS_TOKEN)) return { pass: true, bubbles: [], react: null, stickerWant: null, linkRefs: [], memos: [] };
 
   const memos = [];
@@ -230,8 +252,8 @@ export function parseOutput(raw) {
   });
 
   let react = null;
-  text = text.replace(/\[\[\s*react\s*:\s*([^\]]+?)\s*\]\]/gi, (_, emoji) => {
-    react ??= [...emoji.trim()].slice(0, 2).join('');
+  text = text.replace(/\[\[\s*react\s*:\s*([^\]]*?)\s*\]\]/gi, (_, value) => {
+    react ??= firstEmoji(value); // a word like "laugh" can't be a WhatsApp reaction
     return '';
   });
 
