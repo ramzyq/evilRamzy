@@ -29,6 +29,17 @@ const MAX_BACKOFF_MS = 60_000;
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 const PAIRING_REFRESH_MS = 120_000;
 
+// The bot's recently sent messages, by id, so it can answer resend requests
+// from phones that couldn't decrypt them. Memory only; oldest dropped first.
+const SENT_KEEP = 1000;
+const sentMessages = new Map();
+
+function rememberSent(msg) {
+  if (!msg?.key?.id || !msg.message) return;
+  sentMessages.set(msg.key.id, msg.message);
+  if (sentMessages.size > SENT_KEEP) sentMessages.delete(sentMessages.keys().next().value);
+}
+
 let resetAuthPending = process.env.RESET_AUTH === 'true';
 
 // Group events in the first seconds after connecting are WhatsApp syncing
@@ -88,6 +99,9 @@ export function createWhatsApp({ onMessage, onJoinedGroup }) {
       markOnlineOnConnect: false,
       syncFullHistory: false,
       generateHighQualityLinkPreview: false,
+      // When someone's phone can't decrypt one of our messages it asks us to
+      // resend it; without this they'd see "Waiting for this message" forever.
+      getMessage: async (key) => sentMessages.get(key.id),
     });
 
     sock.ev.on('creds.update', saveCreds);
@@ -146,6 +160,8 @@ export function createWhatsApp({ onMessage, onJoinedGroup }) {
     });
 
     sock.ev.on('messages.upsert', async ({ type, messages }) => {
+      // Our own sends arrive here too (as "append"): keep them for resend requests.
+      for (const msg of messages ?? []) if (msg.key?.fromMe && msg.message) rememberSent(msg);
       if (type !== 'notify') return; // skip history sync so old messages never replay
       for (const msg of messages ?? []) {
         if (msg.key?.fromMe || !msg.message) continue;

@@ -17,6 +17,9 @@ const PUBLIC = new Set([
   'help', 'explain', 'generate', 'gen', 'make', 'style', 'learn', 'roast', 'find', 'book', 'spicy', 'flirt', 'optout', 'optin', 'remember', 'lore', 'id', 'whois',
 ]);
 
+/** Commands only admins can run (everyone else is told so). */
+const ADMIN_ONLY = new Set(['forget', 'chaos', 'roastmode', 'spicymode', 'intro', 'off', 'on', 'mute', 'unmute', 'status']);
+
 const CHAOS_LABELS = {
   0: 'chilled (only talks when called)',
   1: 'mischievous',
@@ -92,7 +95,12 @@ function onOff(arg) {
 export function handle({ msg, chatJid, text, isAdmin, senderIds }) {
   const cmd = parse(text);
   if (!cmd || !cmd.name) return null;
-  if (!PUBLIC.has(cmd.name) && !isAdmin) return null; // silently ignore
+  if (!PUBLIC.has(cmd.name) && !isAdmin) {
+    // Say so instead of going quiet, so people know the bot heard them.
+    return ADMIN_ONLY.has(cmd.name)
+      ? `that one's for admins only. ${p()}help shows what you can use`
+      : `don't know "${p()}${cmd.name}". ${p()}help shows what i can do`;
+  }
   const inGroup = isGroupJid(chatJid);
   const rest = cmd.args.join(' ').trim();
 
@@ -244,7 +252,7 @@ export function handle({ msg, chatJid, text, isAdmin, senderIds }) {
         store.setListMembership('noLearn', senderIds, off);
         return off ? "okay, i won't learn from your messages" : "okay, i'll learn from your messages again";
       }
-      if (!isAdmin) return null;
+      if (!isAdmin) return `that one's for admins only. ${p()}learn me off / ${p()}learn me on is yours to use`;
       if (!inGroup) return 'use this inside a group';
       if (a === 'reset') {
         resetGroup(chatJid);
@@ -299,6 +307,6 @@ export function handle({ msg, chatJid, text, isAdmin, senderIds }) {
     }
 
     default:
-      return null;
+      return `don't know "${p()}${cmd.name}". ${p()}help shows what i can do`;
   }
 }

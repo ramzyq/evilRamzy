@@ -224,13 +224,13 @@ test('commands: opt-outs, memory, admin gating', () => {
   commands.handle({ ...base, text: '!flirt on' });
 
   assert.equal(store.groupSpicy('9@g.us'), true); // groups default on
-  assert.equal(commands.handle({ ...base, text: '!spicymode off' }), null); // admin only
+  assert.match(commands.handle({ ...base, text: '!spicymode off' }), /admins only/);
   commands.handle({ ...base, isAdmin: true, text: '!spicymode off' });
   assert.equal(store.groupSpicy('9@g.us'), false);
 
   assert.match(commands.handle({ ...base, text: '!remember Ama sleeps in every 8am' }), /noted/);
   assert.match(commands.handle({ ...base, text: '!lore' }), /1\. Ama sleeps in every 8am/);
-  assert.equal(commands.handle({ ...base, text: '!forget 1' }), null); // admin only
+  assert.match(commands.handle({ ...base, text: '!forget 1' }), /admins only/);
   assert.match(commands.handle({ ...base, isAdmin: true, text: '!forget 1' }), /forgotten/);
 
   assert.deepEqual(commands.handle({ ...base, text: '!book CLRS' }), {
@@ -506,7 +506,7 @@ test('group intro: accurate usage, opt-outs, rival named Steeze Smartbot; !intro
   assert.ok(!/AssignmentDey/.test(intro + systemPrompt()));
 
   const base = { chatJid: '5@g.us', senderIds: ['1'], msg: { message: {} } };
-  assert.equal(commands.handle({ ...base, isAdmin: false, text: '!intro' }), null);
+  assert.match(commands.handle({ ...base, isAdmin: false, text: '!intro' }), /admins only/);
   assert.deepEqual(commands.handle({ ...base, isAdmin: true, text: '!intro' }), { intro: true });
 
   assert.equal(store.wasIntroduced('5@g.us'), false);
@@ -693,7 +693,7 @@ test('roast levels: per chat, admin-only, level 0 disables !roast, every turn st
   const dm = { chatJid: '1@s.whatsapp.net', senderIds: ['1'], msg: { message: {} } };
 
   assert.equal(store.roastLevel('77@g.us'), 2); // default normal
-  assert.equal(commands.handle({ ...group, isAdmin: false, text: '!roastmode 0' }), null); // admin only
+  assert.match(commands.handle({ ...group, isAdmin: false, text: '!roastmode 0' }), /admins only/);
   assert.match(commands.handle({ ...group, isAdmin: true, text: '!roastmode' }), /roasting in here: 2 \(normal\)/);
 
   assert.match(commands.handle({ ...group, isAdmin: true, text: '!roastmode off' }), /set to 0: off/);
@@ -1144,7 +1144,7 @@ test('learning: buffer -> review -> profile in the prompt; raw messages deleted;
   assert.equal(store.learnOptedOut(['77']), true);
   commands.handle({ ...base, isAdmin: false, text: '!learn me on' });
   assert.equal(store.learnOptedOut(['77']), false);
-  assert.equal(commands.handle({ ...base, isAdmin: false, text: '!learn off' }), null); // admin only
+  assert.match(commands.handle({ ...base, isAdmin: false, text: '!learn off' }), /admins only/);
   assert.match(commands.handle({ ...base, isAdmin: true, text: '!learn off' }), /learning off/);
   assert.equal(store.groupLearns(g), false);
   assert.equal(learning.bufferSize(g), 0); // pending messages dropped when switched off
@@ -1153,4 +1153,17 @@ test('learning: buffer -> review -> profile in the prompt; raw messages deleted;
   assert.match(commands.handle({ ...base, isAdmin: true, text: '!learn reset' }), /forgot everything/);
   assert.equal(learning.profileFor(g), null);
   learning._reset();
+});
+
+test('commands: anyone gets !help (any case / spacing); members are told when a command is admin-only or unknown', () => {
+  const g = { chatJid: '8@g.us', senderIds: ['9'], msg: { message: {} } };
+  for (const t of ['! Help', '!HELP', '!help']) assert.match(commands.handle({ ...g, isAdmin: false, text: t }), /just talk to me/);
+  assert.ok(!/\*admin\*/.test(commands.handle({ ...g, isAdmin: false, text: '!help' })));
+  assert.ok(/\*admin\*/.test(commands.handle({ ...g, isAdmin: true, text: '!help' })));
+  for (const t of ['! Off', '!roastmode 0', '!chaos 3', '!status', '!mute']) {
+    assert.match(commands.handle({ ...g, isAdmin: false, text: t }), /admins only/, t);
+  }
+  assert.match(commands.handle({ ...g, isAdmin: false, text: '!learn off' }), /admins only/);
+  assert.match(commands.handle({ ...g, isAdmin: false, text: '!blah' }), /don't know "!blah"/);
+  assert.match(commands.handle({ ...g, isAdmin: true, text: '!blah' }), /don't know "!blah"/);
 });
