@@ -1,0 +1,287 @@
+/**
+ * Entry point: decides, for every incoming message, whether the bot speaks
+ * and how (direct, dm, buttin, assist, nemesis, roast, find), then delivers
+ * the reply the way a person would: read ticks, a pause, typing, maybe a
+ * reaction, one to three texts, links, and a PDF when one was found.
+ */
+import { config, configProblems, redacted } from './config.js';
+import { logger } from './logger.js';
+import { createWhatsApp } from './whatsapp.js';
+import { nameFor, recentLinesBy, remember, think } from './brain.js';
+import * as commands from './commands.js';
+import { fetchPdf, looksLikePdf } from './files.js';
+import { flush as flushMemory } from './memory.js';
+import { wantsLink } from './persona.js';
+import { asksGroup, createPolicy } from './policy.js';
+import { store } from './store.js';
+import {
+  callsBotByName,
+  contextInfoOf,
+  hasImage,
+  isGroupJid,
+  jidDigits,
+  messageText,
+  mentionedJids,
+  pick,
+  quotedInfoOf,
+  randomBetween,
+  visualKind,
+  senderIdentifiers,
+  sleep,
+} from './util.js';
+
+const IGNORED = (jid) => !jid || jid === 'status@broadcast' || jid.endsWith('@newsletter');
+
+const RATE_LIMIT_LINES = [
+  'chale rest. i no be your free wifi',
+  'herh you don talk reach. go drink water come back',
+  'mepa wo kyɛw, me nso me brɛ. later',
+  "i'm tired of you specifically. come back later",
+];
+
+const FAILURE_LINES = {
+  cap: 'my data finish for this month 😭 talk later',
+  quota: 'too many of you dey disturb me at once. give me a minute',
+  blocked: 'even i no go talk that one 💀',
+  timeout: 'network dey do me somehow. say that again?',
+};
+
+const ASKED_KINDS = ['direct', 'dm', 'roast', 'find'];
+
+const policy = createPolicy();
+const whatsapp = createWhatsApp({ onMessage });
+
+function isNemesis(msg, ids) {
+  if (ids.some((d) => config.nemesisNumbers.includes(d))) return true;
+  // Fallback when no IDs are configured: match the display name.
+  return !config.nemesisNumbers.length &&
+    String(msg.pushName ?? '').trim().toLowerCase() === config.nemesisName.toLowerCase();
+}
+
+function authorName(chatJid, participantJid) {
+  const d = jidDigits(participantJid);
+  if (!d) return 'someone';
+  if (whatsapp.botNumbers().includes(d)) return 'You';
+  if (config.nemesisNumbers.includes(d)) return config.nemesisName;
+  return nameFor(chatJid, d) || 'someone';
+}
+
+function addressesBot(msg, text) {
+  const mine = whatsapp.botNumbers();
+  if (mentionedJids(msg).some((j) => mine.includes(jidDigits(j)))) return true;
+  const ctx = contextInfoOf(msg);
+  if (ctx?.quotedMessage && mine.includes(jidDigits(ctx.participant))) return true;
+  return callsBotByName(text, config.botAliases);
+}
+
+/** Flirting and 18+ are on by default; each person can switch off their own. */
+function flagsFor(chatJid, ids) {
+  const flirt = !store.flirtOptedOut(ids);
+  const spicy = flirt && !store.spicyOptedOut(ids) && (!isGroupJid(chatJid) || store.groupSpicy(chatJid));
+  return { flirt, spicy };
+}
+
+function gate(ids, speaker, isAdmin) {
+  return policy.userAllowed(ids[0] ?? speaker, isAdmin);
+}
+
+/**
+ * Send a model result like a person: react, then 1-3 texts, then links on
+ * their own, then the PDF itself if a link was one.
+ */
+async function deliver({ chatJid, msg, result, kind, mention }) {
+  const inGroup = isGroupJid(chatJid);
+  if (result.react) await whatsapp.react(msg, result.react);
+
+  // People quote-reply in busy groups, rarely in DMs.
+  const quoteFirst = kind === 'roast' || (inGroup ? Math.random() < 0.6 : Math.random() < 0.1);
+  for (const [i, bubble] of result.bubbles.entries()) {
+    const text = i === 0 && mention ? `@${mention.digits} ${bubble}` : bubble;
+    await whatsapp.reply(chatJid, text, {
+      quoted: i === 0 && quoteFirst ? msg : undefined,
+      mentions: i === 0 && mention ? [mention.jid] : undefined,
+    });
+    remember(chatJid, 'You', bubble, whatsapp.botNumbers());
+    if (i < result.bubbles.length - 1) await sleep(randomBetween(300, 1200));
+  }
+
+  if (result.links?.length) {
+    const linkText = result.links.map((l) => l.url).join('\n');
+    await whatsapp.reply(chatJid, linkText, { typing: false });
+    remember(chatJid, 'You', linkText, whatsapp.botNumbers());
+
+    // Found an actual PDF? Send the file itself, not just the link.
+    const pdfLink = result.links.find((l) => looksLikePdf(l.url));
+    if (pdfLink) {
+      const pdf = await fetchPdf(pdfLink.url);
+      if (pdf) {
+        await whatsapp.sendDocument(chatJid, pdf);
+        logger.info({ bytes: pdf.buffer.length }, 'sent pdf');
+      }
+    }
+  }
+}
+
+async function speak({ chatJid, msg, situation, withImages = false, search = false, mention }) {
+  // Read it, then take a moment before typing, like a person picking up the phone.
+  await whatsapp.markRead(msg);
+  const images = withImages ? await whatsapp.extractImages(msg) : [];
+  const thinking = think({ chatJid, situation, images, search });
+  await sleep(randomBetween(800, isGroupJid(chatJid) ? 4000 : 2500));
+  const result = await thinking;
+
+  if (result.pass) {
+    logger.debug({ chatJid, kind: situation.kind }, 'chose to stay quiet');
+    return;
+  }
+  if (!result.ok) {
+    logger.warn({ reason: result.reason, kind: situation.kind }, 'no reply');
+    const line = FAILURE_LINES[result.reason];
+    if (line && ASKED_KINDS.includes(situation.kind)) await whatsapp.reply(chatJid, line, { quoted: msg });
+    return;
+  }
+  await deliver({ chatJid, msg, result, kind: situation.kind, mention });
+}
+
+async function onMessage(msg) {
+  const chatJid = msg.key?.remoteJid;
+  if (IGNORED(chatJid)) return;
+
+  const text = messageText(msg);
+  const quoted = quotedInfoOf(msg);
+  const imageAttached = hasImage(msg) || Boolean(quoted?.hasImage);
+  if (!text && !imageAttached) return;
+
+  const ids = senderIdentifiers(msg);
+  const inGroup = isGroupJid(chatJid);
+  const nemesis = isNemesis(msg, ids);
+  const speaker = nemesis ? config.nemesisName : (msg.pushName || 'someone').trim();
+  const isAdmin = ids.some((d) => config.adminNumbers.includes(d));
+
+  const visual = visualKind(msg); // 'image' | 'sticker' | null
+  const asLine = visual ? `[sent ${visual === 'sticker' ? 'a sticker' : 'an image'}]${text ? ` ${text}` : ''}` : text;
+  remember(chatJid, speaker, asLine, ids);
+
+  const quotedCtx = quoted
+    ? {
+        text: quoted.text || (quoted.hasImage ? `[${quoted.visualKind}]` : ''),
+        author: authorName(chatJid, quoted.participant),
+        visual: quoted.visualKind,
+      }
+    : null;
+  const base = { speaker, text, quoted: quotedCtx, visual, ...flagsFor(chatJid, ids) };
+
+  // --- Commands (never from the nemesis) -----------------------------------
+  if (!nemesis && text.startsWith(config.commandPrefix)) {
+    if (inGroup && !store.groupEnabled(chatJid) && !isAdmin) return;
+    if (store.isMuted(ids)) return;
+    const result = commands.handle({ msg, chatJid, text, isAdmin, senderIds: ids });
+    if (!result) return;
+    if (typeof result === 'string') {
+      await whatsapp.reply(chatJid, result, { quoted: msg, typing: false });
+      return;
+    }
+    if (result.roast) await handleRoast({ msg, chatJid, ids, isAdmin, speaker, text, targetJid: result.roast.targetJid });
+    if (result.find) {
+      const g = gate(ids, speaker, isAdmin);
+      if (g === 'warn') await whatsapp.reply(chatJid, pick(RATE_LIMIT_LINES), { quoted: msg });
+      if (g !== 'ok') return;
+      await speak({ chatJid, msg, situation: { ...base, kind: 'find', text: result.find.query }, search: true });
+    }
+    return;
+  }
+
+  if (inGroup && !store.groupEnabled(chatJid)) return;
+  if (store.isMuted(ids)) return;
+  const chaos = inGroup ? store.chaos(chatJid) : 0;
+
+  // --- The nemesis spoke ----------------------------------------------------
+  if (nemesis) {
+    if (!inGroup) return;
+    if (!policy.nemesisAllowed(chatJid, chaos, addressesBot(msg, text))) return;
+    await speak({ chatJid, msg, situation: { ...base, kind: 'nemesis' }, withImages: imageAttached });
+    return;
+  }
+
+  // --- Someone talked to the bot -------------------------------------------
+  const direct = !inGroup ? config.dmEnabled : addressesBot(msg, text);
+  if (direct) {
+    const g = gate(ids, speaker, isAdmin);
+    if (g === 'warn') await whatsapp.reply(chatJid, pick(RATE_LIMIT_LINES), { quoted: msg });
+    if (g !== 'ok') return;
+    await speak({
+      chatJid,
+      msg,
+      situation: { ...base, kind: inGroup ? 'direct' : 'dm' },
+      withImages: imageAttached,
+      search: true, // the model only actually searches when the message calls for it
+    });
+    return;
+  }
+
+  if (!inGroup) return;
+
+  // --- Someone asked the group for something findable -----------------------
+  if (text && wantsLink(text) && asksGroup(text) && policy.assistAllowed(chatJid, chaos)) {
+    if (gate(ids, speaker, isAdmin) !== 'ok') return;
+    await speak({ chatJid, msg, situation: { ...base, kind: 'assist' }, search: true });
+    return;
+  }
+
+  // --- Lurking: maybe butt in uninvited ------------------------------------
+  // A picture posted to the group (meme, fit, screenshot) gets a better shot.
+  if (!store.isOptedOut(ids) && policy.buttinAllowed(chatJid, chaos, text, { image: Boolean(visual) })) {
+    await speak({ chatJid, msg, situation: { ...base, kind: 'buttin' }, withImages: Boolean(visual) });
+  }
+}
+
+async function handleRoast({ msg, chatJid, ids, isAdmin, speaker, text, targetJid }) {
+  const targetDigits = jidDigits(targetJid);
+  if (whatsapp.botNumbers().includes(targetDigits)) {
+    await whatsapp.reply(chatJid, 'roast myself? i am the fire. fire no dey burn itself 🔥', { quoted: msg });
+    return;
+  }
+  if (store.isOptedOut([targetDigits])) {
+    await whatsapp.reply(chatJid, "that one opted out. i don't fight civilians 🕊️", { quoted: msg });
+    return;
+  }
+  const g = gate(ids, speaker, isAdmin);
+  if (g === 'warn') await whatsapp.reply(chatJid, pick(RATE_LIMIT_LINES), { quoted: msg });
+  if (g !== 'ok') return;
+
+  const targetName = config.nemesisNumbers.includes(targetDigits)
+    ? config.nemesisName
+    : nameFor(chatJid, targetDigits) || `@${targetDigits}`;
+  await speak({
+    chatJid,
+    msg,
+    situation: {
+      kind: 'roast',
+      speaker,
+      text,
+      roastTarget: targetName,
+      roastContext: recentLinesBy(chatJid, [targetDigits]),
+      // The roast lands on the target, so their opt-outs are what count.
+      ...flagsFor(chatJid, [targetDigits]),
+    },
+    mention: { jid: targetJid, digits: targetDigits },
+  });
+}
+
+async function main() {
+  logger.info(redacted(), `starting ${config.botName}`);
+  for (const problem of configProblems()) logger.warn(problem);
+  await whatsapp.connect();
+  const stop = (signal) => {
+    logger.info({ signal }, 'shutting down');
+    flushMemory();
+    process.exit(0);
+  };
+  process.on('SIGINT', () => stop('SIGINT'));
+  process.on('SIGTERM', () => stop('SIGTERM'));
+}
+
+main().catch((err) => {
+  logger.error({ err: err.message, stack: err.stack }, 'fatal startup error');
+  process.exit(1);
+});

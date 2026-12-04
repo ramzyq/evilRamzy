@@ -1,0 +1,116 @@
+/**
+ * Environment configuration. Every secret and phone number comes from the
+ * environment; `redacted()` is the only view of this object that may be logged.
+ */
+import 'dotenv/config';
+import path from 'node:path';
+
+function str(name, fallback = '') {
+  const v = process.env[name];
+  return v === undefined || v.trim() === '' ? fallback : v.trim();
+}
+
+function int(name, fallback) {
+  const v = Number.parseInt(process.env[name] ?? '', 10);
+  return Number.isFinite(v) ? v : fallback;
+}
+
+function bool(name, fallback) {
+  const v = str(name).toLowerCase();
+  if (['1', 'true', 'yes', 'on'].includes(v)) return true;
+  if (['0', 'false', 'no', 'off'].includes(v)) return false;
+  return fallback;
+}
+
+/** Digits only, so "+233 20 000 0000" and "233200000000" compare equal. */
+export function normalizeNumber(value) {
+  return String(value ?? '').replace(/\D/g, '');
+}
+
+function numberList(name) {
+  return str(name).split(/[,\s;]+/).map(normalizeNumber).filter(Boolean);
+}
+
+function wordList(name, fallback) {
+  return str(name, fallback)
+    .split(/[,;]+/)
+    .map((w) => w.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+const dataDir = path.resolve(str('DATA_DIR', './data'));
+const botName = str('BOT_NAME', 'EvilSteeze');
+
+export const config = {
+  dataDir,
+  authDir: path.join(dataDir, 'baileys_auth'),
+  stateFile: path.join(dataDir, 'state.json'),
+
+  botName,
+  // Words that summon the bot without an @mention ("steeze, what do you think?").
+  botAliases: wordList('BOT_ALIASES', `${botName},steeze`),
+  creatorName: str('CREATOR_NAME'),
+
+  nemesisName: str('NEMESIS_NAME', 'AssignmentDey'),
+  // The rival bot's number(s) and/or LID digits. Use !whois on one of its
+  // messages to find what to put here.
+  nemesisNumbers: numberList('NEMESIS_NUMBERS'),
+
+  adminNumbers: numberList('ADMIN_NUMBERS'),
+  commandPrefix: str('COMMAND_PREFIX', '!'),
+  dmEnabled: bool('DM_ENABLED', true),
+  defaultChaos: Math.min(3, Math.max(0, int('DEFAULT_CHAOS', 2))),
+
+  loginMethod: str('LOGIN_METHOD', 'qr').toLowerCase() === 'pairing' ? 'pairing' : 'qr',
+  botNumber: normalizeNumber(str('BOT_NUMBER')),
+
+  gemini: {
+    apiKey: str('GEMINI_API_KEY'),
+    model: str('GEMINI_MODEL', 'gemini-2.5-flash'),
+    temperature: Number.parseFloat(str('GEMINI_TEMPERATURE', '1.0')) || 1.0,
+    maxOutputTokens: int('GEMINI_MAX_OUTPUT_TOKENS', 400),
+    timeoutMs: 45_000,
+  },
+
+  // Google Search grounding for links/textbooks. Billed per grounded request
+  // beyond Google's free daily allowance.
+  searchEnabled: bool('SEARCH_ENABLED', true),
+
+  userRateLimit: int('USER_RATE_LIMIT', 6),
+  userRateWindowMs: int('USER_RATE_WINDOW_MIN', 10) * 60_000,
+  monthlyTokenCap: int('MONTHLY_TOKEN_CAP', 3_000_000),
+  maxReplyChars: int('MAX_REPLY_CHARS', 900),
+
+  logLevel: str('LOG_LEVEL', 'info'),
+};
+
+export function redacted() {
+  return {
+    dataDir: config.dataDir,
+    botName: config.botName,
+    aliases: config.botAliases,
+    nemesis: config.nemesisName,
+    nemesisIdsSet: config.nemesisNumbers.length,
+    adminCount: config.adminNumbers.length,
+    geminiConfigured: Boolean(config.gemini.apiKey),
+    model: config.gemini.model,
+    prefix: config.commandPrefix,
+    dmEnabled: config.dmEnabled,
+    defaultChaos: config.defaultChaos,
+    search: config.searchEnabled,
+    loginMethod: config.loginMethod,
+  };
+}
+
+export function configProblems() {
+  const problems = [];
+  if (!config.gemini.apiKey) problems.push('GEMINI_API_KEY is not set - the bot will have nothing to say.');
+  if (!config.adminNumbers.length) problems.push('ADMIN_NUMBERS is empty - nobody can run admin commands.');
+  if (!config.nemesisNumbers.length) {
+    problems.push(`NEMESIS_NUMBERS is empty - ${config.nemesisName} will only be recognised by its display name.`);
+  }
+  if (config.loginMethod === 'pairing' && !config.botNumber) {
+    problems.push('LOGIN_METHOD=pairing needs BOT_NUMBER - falling back to QR.');
+  }
+  return problems;
+}

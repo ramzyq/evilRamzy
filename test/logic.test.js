@@ -1,0 +1,257 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const dataDir = path.join(os.tmpdir(), `evilsteeze-test-${process.pid}`);
+process.env.DATA_DIR = dataDir;
+process.env.BOT_NAME = 'EvilSteeze';
+process.env.BOT_ALIASES = 'EvilSteeze,steeze';
+process.env.GEMINI_MODEL = 'gemini-2.5-flash';
+
+const { createPolicy, CHAOS, asksGroup } = await import('../src/policy.js');
+const { buildRequest, humanize, parseOutput, remember, recentLinesBy, nameFor, isBlockedUrl, linksFrom } =
+  await import('../src/brain.js');
+const memory = await import('../src/memory.js');
+const { wantsLink, systemPrompt } = await import('../src/persona.js');
+const { store } = await import('../src/store.js');
+const { looksLikePdf, fileNameFor } = await import('../src/files.js');
+const { callsBotByName, senderIdentifiers, messageText, quotedInfoOf, visualKind, hasImage } = await import('../src/util.js');
+const commands = await import('../src/commands.js');
+
+const sexualThreshold = (body) =>
+  body.safetySettings.find((s) => s.category === 'HARM_CATEGORY_SEXUALLY_EXPLICIT').threshold;
+
+test('alias detection matches whole words only', () => {
+  const aliases = ['evilsteeze', 'steeze'];
+  assert.ok(callsBotByName('Steeze, you dey?', aliases));
+  assert.ok(callsBotByName('ei evilsteeze!!', aliases));
+  assert.ok(!callsBotByName('the steezed look', aliases));
+});
+
+test('user rate limit warns once, then goes silent', () => {
+  let t = 0;
+  const p = createPolicy({ now: () => t });
+  for (let i = 0; i < 6; i += 1) assert.equal(p.userAllowed('u', false), 'ok');
+  assert.equal(p.userAllowed('u', false), 'warn');
+  assert.equal(p.userAllowed('u', false), 'silent');
+  assert.equal(p.userAllowed('u', true), 'ok');
+  t += 11 * 60_000;
+  assert.equal(p.userAllowed('u', false), 'ok');
+});
+
+test('nemesis replies are hard-capped per hour so bots cannot loop forever', () => {
+  let t = 0;
+  const p = createPolicy({ now: () => t, random: () => 0 });
+  let allowed = 0;
+  for (; t < 60 * 60_000; t += 5 * 60_000) if (p.nemesisAllowed('g', 2, true)) allowed += 1;
+  assert.equal(allowed, CHAOS[2].nemesisPerHour);
+  assert.equal(createPolicy({ random: () => 0 }).nemesisAllowed('g', 0, true), false);
+});
+
+test('butt-ins and assists respect cooldowns', () => {
+  let t = 0;
+  const p = createPolicy({ now: () => t, random: () => 0 });
+  assert.equal(p.buttinAllowed('g', 2, 'short'), false);
+  assert.equal(p.buttinAllowed('g', 2, 'this message is long enough'), true);
+  assert.equal(p.buttinAllowed('g', 2, 'this message is long enough'), false);
+  assert.equal(p.assistAllowed('g', 2), true);
+  assert.equal(p.assistAllowed('g', 2), false);
+  assert.equal(p.assistAllowed('h', 0), false); // chaos 0 = never uninvited
+  t += CHAOS[2].buttinCooldownMs;
+  assert.equal(p.buttinAllowed('g', 2, 'this message is long enough'), true);
+});
+
+test('casual link requests are recognised, banter is not', () => {
+  assert.ok(wantsLink('steeze abeg send me the pdf for CLRS'));
+  assert.ok(wantsLink('where can i get the DCIT 301 textbook'));
+  assert.ok(wantsLink('drop the link'));
+  assert.ok(!wantsLink('chale this lecturer dey vex me'));
+  assert.ok(asksGroup('anyone get the slides?'));
+  assert.ok(asksGroup('abeg who get the notes'));
+  assert.ok(!asksGroup('i read the notes yesterday'));
+});
+
+test('18+ and flirting are on by default; opt-outs switch them off per person', () => {
+  const on = buildRequest({ chatJid: 'c2', situation: { kind: 'dm', speaker: 'Kofi', text: 'hi' } });
+  assert.equal(sexualThreshold(on), 'BLOCK_ONLY_HIGH');
+  assert.match(on.contents[0].parts[0].text, /18\+ on for Kofi/);
+
+  const noSpicy = buildRequest({ chatJid: 'c2', situation: { kind: 'dm', speaker: 'Ama', text: 'hi', spicy: false } });
+  assert.equal(sexualThreshold(noSpicy), 'BLOCK_MEDIUM_AND_ABOVE');
+  assert.match(noSpicy.contents[0].parts[0].text, /18\+ OFF for Ama/);
+
+  const noFlirt = buildRequest({ chatJid: 'c2', situation: { kind: 'dm', speaker: 'Yaw', text: 'hi', flirt: false, spicy: false } });
+  assert.match(noFlirt.contents[0].parts[0].text, /FLIRT OFF for Yaw/);
+
+  const roast = buildRequest({ chatJid: 'c2', situation: { kind: 'roast', speaker: 'Kofi', roastTarget: 'Ama', text: '!roast', spicy: false } });
+  assert.match(roast.contents[0].parts[0].text, /18\+ OFF for Ama/); // target's setting, not the requester's
+});
+
+test('system prompt sets lowercase human texting and honesty when sincerely asked', () => {
+  const s = systemPrompt();
+  assert.match(s, /lowercase by default/);
+  assert.match(s, /never say "as an ai"/i);
+  assert.match(s, /don't claim to be human/);
+  assert.match(s, /everyone in them is an adult/);
+});
+
+test('output parsing: bubbles, reactions, memories, pass', () => {
+  const out = parseOutput('ei|||you serious?? 😂|||chale [[react:😂]] [[remember: Kofi calls himself the jollof king]]');
+  assert.deepEqual(out.bubbles, ['ei', 'you serious?? 😂', 'chale']);
+  assert.equal(out.react, '😂');
+  assert.deepEqual(out.memos, ['Kofi calls himself the jollof king']);
+
+  const reactOnly = parseOutput('[[react:💀]]');
+  assert.deepEqual(reactOnly.bubbles, []);
+  assert.equal(reactOnly.react, '💀');
+
+  assert.equal(parseOutput('[PASS]').pass, true);
+  assert.deepEqual(parseOutput('a|||b|||c|||d|||e').bubbles, ['a', 'b', 'c']);
+  assert.deepEqual(parseOutput('hi [[weird:tag]]').bubbles, ['hi']);
+});
+
+test('humanize removes chatbot tells and piracy links', () => {
+  assert.equal(humanize('EvilSteeze: herh, sit down'), 'herh, sit down');
+  assert.equal(humanize('ok — fine'), 'ok, fine');
+  assert.equal(humanize('**big** deal'), '*big* deal');
+  assert.equal(humanize('# Title'), 'Title');
+  assert.equal(humanize('here https://annas-archive.org/md5/abc lol'), 'here [link removed] lol');
+});
+
+test('memory: transcript + lore persist and feed the prompt', () => {
+  remember('chat1', 'Kofi', 'chale who dey go Night Market?', ['111']);
+  remember('chat1', 'Ama', 'steeze roast Kofi', ['222']);
+  assert.ok(memory.addLore('chat1', 'Kofi is "Ghana man time" king, always 2 hours late'));
+  assert.equal(memory.addLore('chat1', 'kofi is ghana man time king always 2 hours late'), false); // dupe
+  const body = buildRequest({ chatJid: 'chat1', situation: { kind: 'direct', speaker: 'Ama', text: 'steeze roast Kofi' } });
+  const prompt = body.contents[0].parts[0].text;
+  assert.match(prompt, /THINGS YOU REMEMBER about this chat:\n- Kofi is "Ghana man time" king/);
+  assert.match(prompt, /\[Kofi\]: chale who dey go Night Market\?/);
+  assert.ok(!prompt.includes('[Ama]: steeze roast Kofi')); // newest line not duplicated
+  assert.equal(recentLinesBy('chat1', ['111']), '- "chale who dey go Night Market?"');
+  assert.equal(nameFor('chat1', '222'), 'Ama');
+
+  memory.flush();
+  const saved = JSON.parse(fs.readFileSync(path.join(dataDir, 'memory.json'), 'utf8'));
+  assert.equal(saved.chats.chat1.lore.length, 1);
+  assert.equal(saved.chats.chat1.transcript.length, 2);
+  assert.equal(memory.forgetLore('chat1', 1), 'Kofi is "Ghana man time" king, always 2 hours late');
+  assert.deepEqual(memory.loreFor('chat1'), []);
+});
+
+test('search tool attaches only when asked; piracy filtered from results', async () => {
+  const plain = buildRequest({ chatJid: 'c3', situation: { kind: 'buttin', speaker: 'A', text: 'x' } });
+  assert.equal(plain.tools, undefined);
+  const withSearch = buildRequest({ chatJid: 'c3', situation: { kind: 'dm', speaker: 'A', text: 'x' }, search: true });
+  assert.deepEqual(withSearch.tools, [{ google_search: {} }]);
+
+  assert.ok(isBlockedUrl('https://libgen.is/book/123'));
+  assert.ok(!isBlockedUrl('https://openstax.org/details/books/calculus-volume-1'));
+  const links = await linksFrom({
+    groundingMetadata: {
+      groundingChunks: [
+        { web: { uri: 'https://libgen.is/x', title: 'libgen' } },
+        { web: { uri: 'https://openstax.org/books/calculus.pdf', title: 'openstax.org' } },
+        { web: { uri: 'https://openstax.org/books/calculus.pdf', title: 'dupe' } },
+        { web: { uri: 'https://archive.org/details/x', title: 'archive.org' } },
+      ],
+    },
+  });
+  assert.deepEqual(links.map((l) => l.url), ['https://openstax.org/books/calculus.pdf', 'https://archive.org/details/x']);
+  assert.ok(looksLikePdf(links[0].url));
+  assert.ok(!looksLikePdf(links[1].url));
+  assert.equal(fileNameFor('https://x.org/a/Intro%20to%20Algo.pdf'), 'Intro to Algo.pdf');
+});
+
+test('message helpers read text, quotes and LID/phone identifiers', () => {
+  const msg = {
+    key: { remoteJid: '123@g.us', participant: '555@lid', participantAlt: '233201111111@s.whatsapp.net' },
+    message: {
+      ephemeralMessage: {
+        message: {
+          extendedTextMessage: {
+            text: 'wo ho te sɛn',
+            contextInfo: { participant: '999@s.whatsapp.net', stanzaId: 'X', quotedMessage: { conversation: 'old' } },
+          },
+        },
+      },
+    },
+  };
+  assert.equal(messageText(msg), 'wo ho te sɛn');
+  assert.deepEqual(senderIdentifiers(msg).sort(), ['233201111111', '555']);
+  assert.equal(quotedInfoOf(msg).text, 'old');
+});
+
+test('commands: opt-outs, memory, admin gating', () => {
+  const base = { chatJid: '9@g.us', senderIds: ['42'], isAdmin: false, msg: { message: {} } };
+  assert.equal(store.spicyOptedOut(['42']), false); // on by default
+  assert.match(commands.handle({ ...base, text: '!spicy' }), /on/);
+  commands.handle({ ...base, text: '!spicy off' });
+  assert.equal(store.spicyOptedOut(['42']), true);
+  assert.equal(store.spicyOptedOut(['43']), false); // only that person
+  commands.handle({ ...base, text: '!spicy on' });
+  assert.equal(store.spicyOptedOut(['42']), false);
+
+  commands.handle({ ...base, text: '!flirt off' });
+  assert.equal(store.flirtOptedOut(['42']), true);
+  commands.handle({ ...base, text: '!flirt on' });
+
+  assert.equal(store.groupSpicy('9@g.us'), true); // groups default on
+  assert.equal(commands.handle({ ...base, text: '!spicymode off' }), null); // admin only
+  commands.handle({ ...base, isAdmin: true, text: '!spicymode off' });
+  assert.equal(store.groupSpicy('9@g.us'), false);
+
+  assert.match(commands.handle({ ...base, text: '!remember Ama sleeps in every 8am' }), /noted/);
+  assert.match(commands.handle({ ...base, text: '!lore' }), /1\. Ama sleeps in every 8am/);
+  assert.equal(commands.handle({ ...base, text: '!forget 1' }), null); // admin only
+  assert.match(commands.handle({ ...base, isAdmin: true, text: '!forget 1' }), /forgotten/);
+
+  assert.deepEqual(commands.handle({ ...base, text: '!book CLRS' }), {
+    find: { query: 'free legal pdf/online copy of the textbook: CLRS' },
+  });
+  assert.match(commands.handle({ ...base, text: '!roast' }), /roast who/);
+  assert.equal(commands.handle({ ...base, text: '/help' }), null);
+});
+
+test('images and still stickers are seen; animated stickers are skipped', () => {
+  assert.equal(visualKind({ message: { imageMessage: { mimetype: 'image/jpeg', caption: 'my fit' } } }), 'image');
+  assert.equal(visualKind({ message: { stickerMessage: { isAnimated: false } } }), 'sticker');
+  assert.equal(visualKind({ message: { stickerMessage: { isAnimated: true } } }), null);
+  assert.equal(visualKind({ message: { conversation: 'hi' } }), null);
+  assert.ok(hasImage({ message: { viewOnceMessageV2: { message: { imageMessage: {} } } } }));
+  const reply = {
+    message: {
+      extendedTextMessage: {
+        text: 'steeze rate this',
+        contextInfo: { participant: '1@s.whatsapp.net', quotedMessage: { stickerMessage: { isAnimated: false } } },
+      },
+    },
+  };
+  assert.equal(quotedInfoOf(reply).visualKind, 'sticker');
+});
+
+test('image butt-ins: no minimum text, better odds, same cooldown', () => {
+  const p = createPolicy({ random: () => 0.1 }); // above text chance (0.05), below image chance (0.15)
+  assert.equal(p.buttinAllowed('g', 2, 'this message is long enough'), false);
+  assert.equal(p.buttinAllowed('g', 2, '', { image: true }), true);
+  assert.equal(p.buttinAllowed('g', 2, '', { image: true }), false); // cooldown
+});
+
+test('the turn tells the model a picture is attached', () => {
+  const img = buildRequest({
+    chatJid: 'c4',
+    situation: { kind: 'buttin', speaker: 'Esi', text: 'new fit who dey', visual: 'image' },
+    images: [{ mimeType: 'image/jpeg', base64: 'AAA' }],
+  });
+  const t = img.contents[0].parts[0].text;
+  assert.match(t, /LATEST MESSAGE from Esi: \[sent an image, attached\] with caption: "new fit who dey"/);
+  assert.equal(img.contents[0].parts[1].inlineData.mimeType, 'image/jpeg');
+  const quotedSticker = buildRequest({
+    chatJid: 'c4',
+    situation: { kind: 'direct', speaker: 'Esi', text: 'steeze wetin be this', quoted: { text: '[sticker]', author: 'Kofi', visual: 'sticker' } },
+  });
+  assert.match(quotedSticker.contents[0].parts[0].text, /replying to Kofi: "\[sticker\]" \(that sticker is attached too\)/);
+  assert.match(systemPrompt(), /never bodies, weight, skin/);
+});

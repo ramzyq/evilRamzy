@@ -1,0 +1,219 @@
+/**
+ * Baileys socket: link (QR or pairing code), persistent auth, reconnect with
+ * backoff, sending, typing indicator and image download.
+ *
+ * The QR code is only ever rendered in the terminal. It is never put in a URL
+ * for an online QR service: anyone holding that string can link the number.
+ */
+import fs from 'node:fs';
+import qrcode from 'qrcode-terminal';
+import * as baileys from '@whiskeysockets/baileys';
+
+import { config } from './config.js';
+import { baileysLogger, logger } from './logger.js';
+import { jidDigits, quotedInfoOf, randomBetween, sleep, unwrapMessage, visualOf } from './util.js';
+
+const makeWASocket = baileys.default ?? baileys.makeWASocket;
+const {
+  Browsers,
+  DisconnectReason,
+  downloadMediaMessage,
+  fetchLatestBaileysVersion,
+  makeCacheableSignalKeyStore,
+  useMultiFileAuthState,
+} = baileys;
+
+const MAX_BACKOFF_MS = 60_000;
+const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
+const PAIRING_REFRESH_MS = 120_000;
+
+let resetAuthPending = process.env.RESET_AUTH === 'true';
+
+export function createWhatsApp({ onMessage }) {
+  let sock = null;
+  let connected = false;
+  let attempts = 0;
+  let lastPairingAt = 0;
+
+  const botNumbers = () =>
+    [...new Set([sock?.user?.id, sock?.user?.lid].map(jidDigits).filter(Boolean))];
+
+  async function offerLink(qr) {
+    const pairing = config.loginMethod === 'pairing' && config.botNumber;
+    if (!pairing) {
+      logger.info('scan this QR with the BOT phone: WhatsApp > Linked devices > Link a device');
+      qrcode.generate(qr, { small: true });
+      return;
+    }
+    if (sock?.authState?.creds?.registered || Date.now() - lastPairingAt < PAIRING_REFRESH_MS) return;
+    try {
+      const code = await sock.requestPairingCode(config.botNumber);
+      lastPairingAt = Date.now();
+      process.stdout.write(
+        `\n  PAIRING CODE: ${code?.match(/.{1,4}/g)?.join('-') ?? code}\n` +
+          '  On the bot phone: Linked devices > Link a device > Link with phone number instead\n\n',
+      );
+    } catch (err) {
+      logger.error({ err: err.message }, 'pairing code failed, showing QR instead');
+      qrcode.generate(qr, { small: true });
+    }
+  }
+
+  function reconnectLater(ms) {
+    setTimeout(() => connect().catch((err) => logger.error({ err: err.message }, 'reconnect failed')), ms);
+  }
+
+  async function connect() {
+    if (resetAuthPending) {
+      resetAuthPending = false;
+      fs.rmSync(config.authDir, { recursive: true, force: true });
+      logger.warn('RESET_AUTH=true - wiped saved WhatsApp login');
+    }
+    fs.mkdirSync(config.authDir, { recursive: true });
+    const { state, saveCreds } = await useMultiFileAuthState(config.authDir);
+    const { version } = await fetchLatestBaileysVersion();
+
+    sock = makeWASocket({
+      version,
+      logger: baileysLogger,
+      auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys, baileysLogger) },
+      browser: Browsers ? Browsers.macOS('Desktop') : undefined,
+      markOnlineOnConnect: false,
+      syncFullHistory: false,
+      generateHighQualityLinkPreview: false,
+    });
+
+    sock.ev.on('creds.update', saveCreds);
+
+    sock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
+      if (qr) void offerLink(qr);
+
+      if (connection === 'open') {
+        connected = true;
+        attempts = 0;
+        logger.info({ me: jidDigits(sock?.user?.id) }, 'whatsapp connected');
+        return;
+      }
+      if (connection !== 'close') return;
+
+      connected = false;
+      const code = lastDisconnect?.error?.output?.statusCode;
+      if (code === DisconnectReason.loggedOut) {
+        logger.error('bot was logged out on the phone - wiping creds and offering a fresh link');
+        fs.rmSync(config.authDir, { recursive: true, force: true });
+        lastPairingAt = 0;
+        reconnectLater(2000);
+        return;
+      }
+      if (code === DisconnectReason.restartRequired) {
+        // WhatsApp forces this right after a successful link.
+        reconnectLater(0);
+        return;
+      }
+      attempts += 1;
+      const backoff = Math.min(2 ** attempts * 1000, MAX_BACKOFF_MS);
+      logger.warn({ code, attempts, backoff }, 'connection closed, reconnecting');
+      reconnectLater(backoff);
+    });
+
+    sock.ev.on('messages.upsert', async ({ type, messages }) => {
+      if (type !== 'notify') return; // skip history sync so old messages never replay
+      for (const msg of messages ?? []) {
+        if (msg.key?.fromMe || !msg.message) continue;
+        try {
+          await onMessage(msg);
+        } catch (err) {
+          logger.error({ err: err.message, stack: err.stack }, 'message handler failed');
+        }
+      }
+    });
+  }
+
+  /** Blue ticks, like a person opening the chat. */
+  async function markRead(msg) {
+    try {
+      if (msg?.key) await sock?.readMessages([msg.key]);
+    } catch {
+      // cosmetic
+    }
+  }
+
+  async function react(msg, emoji) {
+    if (!sock || !connected || !msg?.key || !emoji) return;
+    try {
+      await sock.sendMessage(msg.key.remoteJid, { react: { text: emoji, key: msg.key } });
+    } catch (err) {
+      logger.warn({ err: err.message }, 'reaction failed');
+    }
+  }
+
+  /**
+   * Send text after a typing pause sized to the message (people type ~6-9
+   * chars a second on a phone; capped so long answers don't take forever).
+   * `typing: false` sends immediately (command replies).
+   */
+  async function reply(jid, text, { quoted, mentions, typing = true } = {}) {
+    if (!sock || !connected) return null;
+    try {
+      if (typing) {
+        await sock.presenceSubscribe(jid).catch(() => {});
+        await sock.sendPresenceUpdate('composing', jid).catch(() => {});
+        await sleep(Math.min(9000, 700 + text.length * randomBetween(110, 160)));
+        await sock.sendPresenceUpdate('paused', jid).catch(() => {});
+      }
+      return await sock.sendMessage(jid, { text, ...(mentions?.length ? { mentions } : {}) }, quoted ? { quoted } : {});
+    } catch (err) {
+      logger.error({ err: err.message }, 'send failed');
+      return null;
+    }
+  }
+
+  async function sendDocument(jid, { buffer, fileName, mimetype = 'application/pdf' }, { quoted } = {}) {
+    if (!sock || !connected) return null;
+    try {
+      return await sock.sendMessage(jid, { document: buffer, fileName, mimetype }, quoted ? { quoted } : {});
+    } catch (err) {
+      logger.error({ err: err.message }, 'document send failed');
+      return null;
+    }
+  }
+
+  async function download(target, mimeType) {
+    try {
+      const buf = await downloadMediaMessage(target, 'buffer', {}, {
+        logger: baileysLogger,
+        reuploadRequest: sock?.updateMediaMessage,
+      });
+      if (!Buffer.isBuffer(buf) || !buf.length || buf.length > MAX_IMAGE_BYTES) return null;
+      return { mimeType: mimeType || 'image/jpeg', base64: buf.toString('base64') };
+    } catch (err) {
+      logger.warn({ err: err.message }, 'image download failed');
+      return null;
+    }
+  }
+
+  /** Images on this message and/or the message it replies to. */
+  async function extractImages(msg) {
+    const out = [];
+    const quoted = quotedInfoOf(msg);
+    if (quoted?.hasImage) {
+      const img = await download(
+        {
+          key: { remoteJid: msg.key?.remoteJid, id: quoted.stanzaId, participant: quoted.participant },
+          message: quoted.unwrapped,
+        },
+        visualOf(quoted.unwrapped)?.mimeType,
+      );
+      if (img) out.push(img);
+    }
+    const own = unwrapMessage(msg.message);
+    const ownVisual = visualOf(own);
+    if (ownVisual) {
+      const img = await download({ ...msg, message: own }, ownVisual.mimeType);
+      if (img) out.push(img);
+    }
+    return out;
+  }
+
+  return { connect, reply, react, markRead, sendDocument, extractImages, botNumbers, isConnected: () => connected };
+}

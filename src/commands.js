@@ -1,0 +1,206 @@
+/**
+ * "!" commands. A different prefix from AssignmentDey's "/" on purpose, so a
+ * single "/help" never sets off both bots at once.
+ *
+ * handle() returns a string to send, an action object for index.js
+ * ({ roast } | { find }), or null for "say nothing".
+ */
+import { config } from './config.js';
+import { addLore, forgetLore, loreFor } from './memory.js';
+import { CHAOS } from './policy.js';
+import { store } from './store.js';
+import { isGroupJid, jidDigits, mentionedJids, quotedInfoOf } from './util.js';
+
+const PUBLIC = new Set([
+  'help', 'roast', 'find', 'book', 'spicy', 'flirt', 'optout', 'optin', 'remember', 'lore', 'id', 'whois',
+]);
+
+const CHAOS_LABELS = {
+  0: 'chilled (only talks when called)',
+  1: 'mischievous',
+  2: 'troublemaker (default)',
+  3: 'unhinged',
+};
+
+const p = () => config.commandPrefix;
+
+export function parse(text) {
+  if (!text.startsWith(config.commandPrefix)) return null;
+  const [rawName, ...rest] = text.slice(config.commandPrefix.length).trim().split(/\s+/);
+  return { name: (rawName ?? '').toLowerCase(), args: rest };
+}
+
+function helpText(isAdmin) {
+  const lines = [
+    `just talk to me lol. tag me, reply me, or call my name. ask for anything, links and books too`,
+    '',
+    `${p()}roast - reply someone's message (or @ them) and i cook them`,
+    `${p()}find <anything> / ${p()}book <title> - if you like commands`,
+    `${p()}remember <thing> - save an inside joke`,
+    `${p()}lore - everything i remember about this chat`,
+    `${p()}spicy off - no 18+ stuff with you (${p()}spicy on to undo)`,
+    `${p()}flirt off - no flirting with you at all (${p()}flirt on to undo)`,
+    `${p()}optout - don't roast me (${p()}optin to undo)`,
+    `${p()}id / ${p()}whois - ids, for setup`,
+  ];
+  if (isAdmin) {
+    lines.push(
+      '',
+      '*admin*',
+      `${p()}chaos 0-3 - how wild i am in this group`,
+      `${p()}spicymode on/off - 18+ in this group (on by default)`,
+      `${p()}forget <number> - delete a memory (numbers from ${p()}lore)`,
+      `${p()}off / ${p()}on - shut me up / let me loose here`,
+      `${p()}mute / ${p()}unmute - reply to or @ someone`,
+      `${p()}status - usage and settings`,
+    );
+  }
+  return lines.join('\n');
+}
+
+/** Target of a command: the replied-to sender, else the first @mention. */
+function targetOf(msg) {
+  const quoted = quotedInfoOf(msg);
+  if (quoted?.participant) return quoted.participant;
+  return mentionedJids(msg)[0] ?? '';
+}
+
+function onOff(arg) {
+  const a = String(arg ?? '').toLowerCase();
+  if (['on', 'yes', 'true'].includes(a)) return true;
+  if (['off', 'no', 'false', 'stop'].includes(a)) return false;
+  return null;
+}
+
+export function handle({ msg, chatJid, text, isAdmin, senderIds }) {
+  const cmd = parse(text);
+  if (!cmd || !cmd.name) return null;
+  if (!PUBLIC.has(cmd.name) && !isAdmin) return null; // silently ignore
+  const inGroup = isGroupJid(chatJid);
+  const rest = cmd.args.join(' ').trim();
+
+  switch (cmd.name) {
+    case 'help':
+      return helpText(isAdmin);
+
+    case 'roast': {
+      const target = targetOf(msg);
+      if (!target) return `roast who? reply their message or @ them. i'm chaotic not psychic`;
+      return { roast: { targetJid: target } };
+    }
+
+    case 'find':
+    case 'book': {
+      if (!rest) return cmd.name === 'book' ? 'which book? title and author abeg' : 'find what?';
+      if (!config.searchEnabled) return 'web search is off on this bot';
+      return { find: { query: cmd.name === 'book' ? `free legal pdf/online copy of the textbook: ${rest}` : rest } };
+    }
+
+    case 'spicy': {
+      const v = onOff(cmd.args[0]);
+      if (v === null) {
+        const on = !store.spicyOptedOut(senderIds);
+        return `18+ with you is ${on ? 'on 😏' : 'off 😇'}. ${p()}spicy ${on ? 'off' : 'on'} to switch`;
+      }
+      store.setListMembership('noSpicy', senderIds, !v);
+      return v ? 'welcome back 😏🌶️' : 'okay okay, keeping it clean with you 😇';
+    }
+
+    case 'flirt': {
+      const v = onOff(cmd.args[0]);
+      if (v === null) {
+        const on = !store.flirtOptedOut(senderIds);
+        return `flirting with you is ${on ? 'on' : 'off'}. ${p()}flirt ${on ? 'off' : 'on'} to switch`;
+      }
+      store.setListMembership('noFlirt', senderIds, !v);
+      return v ? 'ah so you missed me 😌' : "fine. strictly business with you now. your loss tho";
+    }
+
+    case 'optout':
+      store.setListMembership('optedOut', senderIds, true);
+      return `fine, no roasting you. soft life chosen 🕊️`;
+
+    case 'optin':
+      store.setListMembership('optedOut', senderIds, false);
+      return `welcome back to the arena 😈`;
+
+    case 'remember': {
+      if (!rest) return `remember what? ${p()}remember <the joke>`;
+      return addLore(chatJid, rest, { pinned: true }) ? 'noted 😂 never forgetting that' : 'i already know that one';
+    }
+
+    case 'lore': {
+      const lore = loreFor(chatJid);
+      if (!lore.length) return "nothing yet. this chat is boring or y'all just met";
+      return lore.map((l, i) => `${i + 1}. ${l}`).join('\n');
+    }
+
+    case 'forget': {
+      const removed = forgetLore(chatJid, Number.parseInt(cmd.args[0] ?? '', 10));
+      return removed ? `forgotten: "${removed}"` : `use ${p()}forget <number> from ${p()}lore`;
+    }
+
+    case 'id':
+      return `your ids: ${senderIds.join(', ') || 'unknown'}\nchat: ${chatJid}`;
+
+    case 'whois': {
+      const target = targetOf(msg);
+      if (!target) return `reply a message with ${p()}whois`;
+      return `that sender: ${jidDigits(target)} (${target})\nput it in NEMESIS_NUMBERS if it's ${config.nemesisName}`;
+    }
+
+    case 'chaos': {
+      if (!inGroup) return 'use this inside a group';
+      const level = Number.parseInt(cmd.args[0] ?? '', 10);
+      if (!(level in CHAOS)) {
+        return `chaos here: ${store.chaos(chatJid)}, ${CHAOS_LABELS[store.chaos(chatJid)]}. set with ${p()}chaos 0-3`;
+      }
+      store.setGroup(chatJid, { chaos: level });
+      return `chaos ${level}: ${CHAOS_LABELS[level]}`;
+    }
+
+    case 'spicymode': {
+      if (!inGroup) return 'use this inside a group';
+      const v = onOff(cmd.args[0]);
+      if (v === null) return `18+ here is ${store.groupSpicy(chatJid) ? 'on' : 'off'}`;
+      store.setGroup(chatJid, { spicy: v });
+      return v ? '18+ back on in here 🌶️' : 'okay, keeping this group clean';
+    }
+
+    case 'off':
+      if (!inGroup) return 'use this inside a group';
+      store.setGroup(chatJid, { enabled: false });
+      return `okay i'll keep quiet here. ${p()}on when you miss me (you will)`;
+
+    case 'on':
+      if (!inGroup) return 'use this inside a group';
+      store.setGroup(chatJid, { enabled: true });
+      return `i'm back 😈`;
+
+    case 'mute':
+    case 'unmute': {
+      const target = targetOf(msg);
+      if (!target) return 'reply to or @ the person';
+      store.setListMembership('muted', [jidDigits(target)], cmd.name === 'mute');
+      return cmd.name === 'mute' ? 'muted. they no longer exist to me' : 'unmuted';
+    }
+
+    case 'status': {
+      const u = store.usage();
+      const cap = config.monthlyTokenCap ? `${u.tokens}/${config.monthlyTokenCap}` : `${u.tokens} (no cap)`;
+      return [
+        `model: ${config.gemini.model}`,
+        `tokens this month: ${cap}, requests: ${u.requests}`,
+        inGroup
+          ? `this group: ${store.groupEnabled(chatJid) ? 'on' : 'off'}, chaos ${store.chaos(chatJid)}, 18+ ${store.groupSpicy(chatJid) ? 'on' : 'off'}, ${loreFor(chatJid).length} memories`
+          : '',
+        `nemesis ids configured: ${config.nemesisNumbers.length}`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+    }
+
+    default:
+      return null;
+  }
+}
