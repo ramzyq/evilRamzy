@@ -213,7 +213,17 @@ export function humanize(text) {
 
 // A message that talks about the bot's own settings or instructions gives the
 // game away; such messages are dropped rather than sent.
-const SETTINGS_LEAK = /\b(roast(ing)? level|chaos level|spicy ?mode|roast ?mode|18\+ (is )?(on|off)|flirt (is )?off|system prompt|my instructions)\b/i;
+const SETTINGS_LEAK = /\b(roast(ing)? level|chaos level|spicy ?mode|roast ?mode|18\+ (is )?(on|off)|flirt (is )?off|system prompt|my instructions)\b|default_api|find_free_books|functionCall|tool_code|google_search\s*[({]/i;
+
+/**
+ * A book search the model wrote out as text instead of calling the tool, e.g.
+ * "declaration:default_api:find_free_books{query:data structures algorithms}"
+ * or 'find_free_books(query="calculus")'. Returns the query or null.
+ */
+export function textualBookQuery(text) {
+  const m = String(text ?? '').match(/find_free_books\s*[({]\s*(?:["']?query["']?\s*[:=]\s*)?["']?([^"'})\n]+?)["']?\s*[})]/i);
+  return m ? m[1].trim().slice(0, 200) : null;
+}
 
 /**
  * Models don't always write the tags exactly as asked: seen in the wild
@@ -272,8 +282,13 @@ export function parseOutput(raw) {
   });
 
   // Leftover tags of any other kind never reach the chat, nor do empty
-  // bracket scraps like "[][]" from half-written tags.
-  text = text.replace(/\[\[[^\]]*\]\]/g, '').replace(/\[\s*\]/g, '');
+  // bracket scraps like "[][]" from half-written tags, nor tool calls the
+  // model wrote out as text (the search itself is run separately).
+  text = text
+    .replace(/```(?:tool_code|tool_call|python)?[^`]*?(?:find_free_books|default_api|google_search)[\s\S]*?```/gi, '')
+    .replace(/(?:declaration\s*:\s*)?(?:default_api\s*[:.]\s*)?find_free_books\s*[({][^})]*[})]/gi, '')
+    .replace(/\[\[[^\]]*\]\]/g, '')
+    .replace(/\[\s*\]/g, '');
 
   let total = 0;
   const bubbles = text
@@ -503,6 +518,34 @@ export async function think({ chatJid, situation, images = [], search = false })
 
     const content = data.candidates?.[0]?.content;
     const calls = (content?.parts ?? []).filter((p) => p.functionCall).map((p) => p.functionCall);
+
+    // Light models sometimes *write* the tool call as text instead of making
+    // it ("declaration:default_api:find_free_books{query:...}"). Run it anyway
+    // and give the results back as a normal message, so the reply is real.
+    if (!calls.length && allowTools && search && config.bookSearch) {
+      const text = (content?.parts ?? []).map((p) => p.text ?? '').join('');
+      const query = textualBookQuery(text);
+      if (query) {
+        logger.warn({ query }, 'model wrote the book search as text, running it for real');
+        const [, books] = await runTools([{ name: BOOK_TOOL.name, args: { query } }]);
+        bookResults.push(...books);
+        const listing = books.length
+          ? books.map((b, i) => `${i + 1}. ${b.title} (${b.source})${b.pdf ? ' [pdf]' : ''}`).join('\n')
+          : 'nothing legal and free found.';
+        extraContents.push(
+          { role: 'model', parts: [{ text: `(searched free books for "${query}")` }] },
+          {
+            role: 'user',
+            parts: [{
+              text: `book search results for "${query}":\n${listing}\n\nnow write your actual reply to the person. ` +
+                'cite the ones you recommend with [[link:n]] (links and pdfs are sent for you). ' +
+                "if nothing fits, recommend well-known books on it by name and say they're not free. never write tool calls or code-like text.",
+            }],
+          },
+        );
+        continue;
+      }
+    }
     if (!calls.length || !allowTools) break;
 
     // Echo the model's turn back unchanged (it may carry thought signatures),

@@ -819,3 +819,29 @@ test('!explain: needs something to explain; tutor prompt, quoted text and images
   assert.ok(chunks.length > 1 && chunks.every((c) => c.length <= 1000));
   assert.equal(chunks.join('\n\n').replace(/\s+/g, ' '), long.replace(/\s+/g, ' ').trim());
 });
+
+test('a book search written out as text is run for real and never sent to the chat', async () => {
+  const { textualBookQuery } = await import('../src/brain.js');
+  assert.equal(textualBookQuery('declaration:default_api:find_free_books{query:data structures algorithms}'), 'data structures algorithms');
+  assert.equal(textualBookQuery('find_free_books(query="calculus volume 1")'), 'calculus volume 1');
+  assert.equal(textualBookQuery("```tool_code\nprint(default_api.find_free_books(query='organic chemistry'))\n```"), 'organic chemistry');
+  assert.equal(textualBookQuery('just a normal reply about books'), null);
+
+  // The exact text that leaked, and variants, never reach the chat.
+  assert.deepEqual(parseOutput('declaration:default_api:find_free_books{query:data structures algorithms}').bubbles, []);
+  assert.deepEqual(parseOutput('let me check|||find_free_books(query="x")').bubbles, ['let me check']);
+  assert.deepEqual(parseOutput("```tool_code\nprint(default_api.find_free_books(query='x'))\n```\ncheck this").bubbles, ['check this']);
+
+  // End to end: model writes the call as text -> bot searches -> model gets results -> real reply with links.
+  books._setOpenstaxCatalog([{ title: 'Introduction to Python Programming', url: 'https://openstax.org/details/books/introduction-python-programming', pdf: null }]);
+  const openLibraryEmpty = () => new Response(JSON.stringify({ docs: [] }), { status: 200 });
+  const { result, calls } = await withRoutedFetch(
+    [okReply('declaration:default_api:find_free_books{query:python programming}'), okReply('this one is solid [[link:1]]')],
+    openLibraryEmpty,
+    () => think({ chatJid: 'tb@g.us', situation: { kind: 'direct', speaker: 'Ama', text: 'evilramzy recommend a python book' }, search: true }),
+  );
+  assert.deepEqual(result.bubbles, ['this one is solid']);
+  assert.deepEqual(result.links.map((l) => l.title), ['Introduction to Python Programming']);
+  const followUp = calls[1].body.contents.at(-1).parts[0].text;
+  assert.match(followUp, /book search results for "python programming":\n1\. Introduction to Python Programming/);
+});
