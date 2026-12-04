@@ -22,7 +22,7 @@ export { nameFor, recentLinesBy, remember };
 const API_ROOT = 'https://generativelanguage.googleapis.com/v1beta/models';
 const MAX_TOOL_ROUNDS = 2;
 
-function contextBlock(chatJid) {
+function contextBlock(chatJid, menu = stickerMenu(chatJid)) {
   const out = [];
   const lore = loreFor(chatJid);
   out.push(
@@ -30,7 +30,6 @@ function contextBlock(chatJid) {
       ? `THINGS YOU REMEMBER about this chat:\n${lore.map((l) => `- ${l}`).join('\n')}`
       : 'THINGS YOU REMEMBER about this chat: nothing yet.',
   );
-  const menu = stickerMenu();
   if (menu.length) {
     out.push(`STICKERS YOU HAVE (send with [[sticker:id]]):\n${menu.map((s) => `${s.id}: ${s.desc}`).join('\n')}`);
   }
@@ -176,14 +175,16 @@ function generationConfigFor(model) {
  * Build a chat request. `extraContents` carries an in-progress tool exchange
  * (the model's function call and our function response).
  */
-export function buildRequest({ chatJid, situation, images = [], search = false, model = config.gemini.model, extraContents = [] }) {
+export function buildRequest({
+  chatJid, situation, images = [], search = false, model = config.gemini.model, extraContents = [], menu,
+}) {
   const tools = toolsFor(search, situation);
   const brief = situationBrief({
     ...situation,
     webSearch: Boolean(search && googleSearchUsable(situation)),
     bookSearch: Boolean(search && !googleSearchUsable(situation) && config.bookSearch),
   });
-  const parts = [{ text: `${contextBlock(chatJid)}\n\n${brief}` }];
+  const parts = [{ text: `${contextBlock(chatJid, menu ?? stickerMenu(chatJid))}\n\n${brief}` }];
   for (const img of images) {
     parts.push({ inlineData: { mimeType: img.mimeType || 'image/jpeg', data: img.base64 } });
   }
@@ -450,6 +451,8 @@ export async function think({ chatJid, situation, images = [], search = false })
   if (store.capReached()) return { ok: false, reason: 'cap' };
 
   let sit = situation;
+  // One sticker menu per reply, so every attempt and tool round sees the same list.
+  const menu = stickerMenu(chatJid);
   const extraContents = [];
   const bookResults = [];
   let data;
@@ -457,7 +460,7 @@ export async function think({ chatJid, situation, images = [], search = false })
   for (let round = 0; ; round += 1) {
     const allowTools = round < MAX_TOOL_ROUNDS;
     let result = await callWithFallback((model) =>
-      buildRequest({ chatJid, situation: sit, images, search: search && allowTools, model, extraContents }),
+      buildRequest({ chatJid, situation: sit, images, search: search && allowTools, model, extraContents, menu }),
     );
 
     // Google Search has its own quota (none on new free-tier projects). Fall
@@ -466,7 +469,7 @@ export async function think({ chatJid, situation, images = [], search = false })
       logger.warn('google search quota exhausted or unavailable, using free book search instead');
       sit = { ...sit, searchDown: true };
       result = await callWithFallback((model) =>
-        buildRequest({ chatJid, situation: sit, images, search: search && allowTools, model, extraContents }),
+        buildRequest({ chatJid, situation: sit, images, search: search && allowTools, model, extraContents, menu }),
       );
     }
     if (!result.data) return { ok: false, reason: reasonFor(result.error?.status) };
@@ -499,8 +502,10 @@ export async function think({ chatJid, situation, images = [], search = false })
 
   const links = bookResults.length ? chooseBookLinks(bookResults, out.linkRefs) : await linksFrom(candidate);
   if (links.length) logger.info({ links: links.length }, 'answer comes with links');
-  if (!out.bubbles.length && !out.react && !out.sticker && !links.length) return { ok: false, reason: 'empty' };
-  return { ok: true, bubbles: out.bubbles, react: out.react, sticker: out.sticker, links };
+  // Only a sticker that was actually on offer this turn (not one it remembers from before).
+  const sticker = out.sticker && menu.some((m) => m.id === out.sticker) ? out.sticker : null;
+  if (!out.bubbles.length && !out.react && !sticker && !links.length) return { ok: false, reason: 'empty' };
+  return { ok: true, bubbles: out.bubbles, react: out.react, sticker, links };
 }
 
 // --- Stickers -------------------------------------------------------------------

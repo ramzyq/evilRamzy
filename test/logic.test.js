@@ -635,3 +635,44 @@ test('sticker labelling page: localhost only, relabel and delete work, other hos
     server.close();
   }
 });
+
+test('sticker menu: no runaway favourites, no repeats in a chat, off-menu stickers refused', async () => {
+  stickers._reset();
+  stickers._resetRecent();
+  const webp = Buffer.from('RIFF....WEBPVP8 fake');
+  for (let i = 0; i < 60; i += 1) {
+    const s = stickers.addSticker({ sha: `menu-${i}`, buffer: webp, fromAdmin: true });
+    await stickers.describeNext(async () => `sticker number ${i}`);
+    assert.ok(s);
+  }
+  const heavy = stickers.listStickers()[0].id;
+  for (let i = 0; i < 7; i += 1) stickers.markUsed(heavy); // like s13 before the fix
+
+  // Over many replies, the heavily used sticker shows up less than a typical one.
+  let heavyHits = 0;
+  let otherHits = 0;
+  const other = stickers.listStickers()[30].id;
+  for (let i = 0; i < 2000; i += 1) {
+    const ids = stickers.stickerMenu('g1@g.us').map((m) => m.id);
+    assert.equal(ids.length, 25);
+    if (ids.includes(heavy)) heavyHits += 1;
+    if (ids.includes(other)) otherHits += 1;
+  }
+  assert.ok(heavyHits < otherHits / 2, `heavy ${heavyHits} vs other ${otherHits}`);
+
+  // Sent in this chat -> left out of this chat's menus for a while, not other chats'.
+  stickers.markUsed(other, 'g1@g.us');
+  for (let i = 0; i < 200; i += 1) assert.ok(!stickers.stickerMenu('g1@g.us').some((m) => m.id === other));
+  let elsewhere = 0;
+  for (let i = 0; i < 200; i += 1) if (stickers.stickerMenu('g2@g.us').some((m) => m.id === other)) elsewhere += 1;
+  assert.ok(elsewhere > 0);
+
+  // The model can't send a sticker that wasn't on this turn's menu.
+  const { result } = await withFakeFetch([okReply(`lol [[sticker:${other}]]`)], () =>
+    think({ chatJid: 'g1@g.us', situation: { kind: 'direct', speaker: 'Kofi', text: 'evilramzy ei' } }),
+  );
+  assert.deepEqual(result.bubbles, ['lol']);
+  assert.equal(result.sticker, null);
+  stickers._reset();
+  stickers._resetRecent();
+});

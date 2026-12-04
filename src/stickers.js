@@ -134,26 +134,59 @@ export function removeSticker(id) {
   return true;
 }
 
-export function markUsed(id) {
+// Per chat: which stickers were sent recently, so the same one isn't repeated.
+const RECENT_WINDOW_MS = 3 * 60 * 60 * 1000;
+const recentSends = new Map(); // chatJid -> [{ id, at }]
+
+function recentIds(chatJid, now = Date.now()) {
+  const list = (recentSends.get(chatJid) ?? []).filter((r) => now - r.at < RECENT_WINDOW_MS);
+  recentSends.set(chatJid, list);
+  return new Set(list.map((r) => r.id));
+}
+
+export function markUsed(id, chatJid = null) {
   const item = db.items.find((s) => s.id === id);
   if (item) {
     item.uses += 1;
     save();
   }
+  if (chatJid) {
+    const list = recentSends.get(chatJid) ?? [];
+    list.push({ id, at: Date.now() });
+    recentSends.set(chatJid, list.slice(-50));
+  }
 }
 
 /**
- * What the model sees: up to MENU_SIZE described stickers. Admin picks and
- * favourites first, then a random handful so the stash doesn't feel stale.
+ * How likely a sticker is to make the menu. Hand-labelled and admin-sent
+ * stickers get a mild boost; every past use lowers the odds, so no sticker
+ * can take over just by having been picked before.
  */
-export function stickerMenu(random = Math.random) {
-  const ready = db.items.filter((s) => s.desc);
-  const favourites = ready
-    .filter((s) => s.fromAdmin || s.uses > 0)
-    .sort((a, b) => Number(b.fromAdmin) - Number(a.fromAdmin) || b.uses - a.uses)
-    .slice(0, Math.ceil(MENU_SIZE * 0.6));
-  const rest = ready.filter((s) => !favourites.includes(s)).sort(() => random() - 0.5);
-  return [...favourites, ...rest].slice(0, MENU_SIZE).map((s) => ({ id: s.id, desc: s.desc }));
+export function stickerWeight(s) {
+  const boost = s.labelledByHand ? 1.5 : s.fromAdmin ? 1.2 : 1;
+  return boost / (1 + s.uses);
+}
+
+/**
+ * What the model sees for one reply: up to MENU_SIZE labelled stickers,
+ * drawn at random (weighted, without replacement), leaving out whatever was
+ * sent in this chat in the last few hours. A fresh mix every time, so the
+ * model can't keep grabbing the same few.
+ */
+export function stickerMenu(chatJid = null, random = Math.random) {
+  const skip = chatJid ? recentIds(chatJid) : new Set();
+  const pool = db.items.filter((s) => s.desc && !skip.has(s.id));
+  // Weighted sampling without replacement (Efraimidis-Spirakis): sort by u^(1/w).
+  return pool
+    .map((s) => ({ s, key: random() ** (1 / stickerWeight(s)) }))
+    .sort((a, b) => b.key - a.key)
+    .slice(0, MENU_SIZE)
+    .map(({ s }) => ({ id: s.id, desc: s.desc }));
+}
+
+/** For tests. */
+export function _resetRecent() {
+  recentSends.clear();
 }
 
 export function stickerCounts() {

@@ -119,7 +119,7 @@ async function deliver({ chatJid, msg, result, kind, mention }) {
     if (sticker) {
       if (result.bubbles.length) await sleep(bubbleGapMs());
       await whatsapp.sendSticker(chatJid, sticker.buffer);
-      markUsed(result.sticker);
+      markUsed(result.sticker, chatJid);
       remember(chatJid, 'You', '[sent a sticker]', whatsapp.botNumbers());
     }
   }
