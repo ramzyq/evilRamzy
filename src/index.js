@@ -10,6 +10,7 @@ import { createWhatsApp } from './whatsapp.js';
 import { describeSticker, nameFor, recentLinesBy, remember, think } from './brain.js';
 import * as commands from './commands.js';
 import { fetchPdf, looksLikePdf } from './files.js';
+import { acquireLock, releaseLock } from './lock.js';
 import { flush as flushMemory } from './memory.js';
 import { introMessage, wantsCourseSlides, wantsLink } from './persona.js';
 import { asksGroup, createPolicy } from './policy.js';
@@ -327,6 +328,11 @@ async function collectSticker(msg, fromAdmin) {
 }
 
 async function main() {
+  if (!acquireLock()) {
+    logger.error('another copy of the bot is already running on this WhatsApp login - exiting');
+    process.exit(3);
+  }
+  process.on('exit', releaseLock);
   logger.info(redacted(), `starting ${config.botName}`);
   for (const problem of configProblems()) logger.warn(problem);
   await whatsapp.connect();

@@ -497,3 +497,18 @@ test('group intro: accurate usage, opt-outs, rival named Steeze Smartbot; !intro
   store.markIntroduced('5@g.us');
   assert.equal(store.wasIntroduced('5@g.us'), true);
 });
+
+test('lock: a second copy is refused while the first is alive; stale locks are taken over', async () => {
+  const { acquireLock, releaseLock } = await import('../src/lock.js');
+  const lockFile = path.join(dataDir, 'bot.lock');
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  fs.writeFileSync(lockFile, String(process.ppid)); // a live process (the test runner)
+  assert.equal(acquireLock(), false);
+
+  fs.writeFileSync(lockFile, '2147483'); // nobody has this pid
+  assert.equal(acquireLock(), true);
+  assert.equal(fs.readFileSync(lockFile, 'utf8'), String(process.pid));
+  releaseLock();
+  assert.equal(fs.existsSync(lockFile), false);
+});

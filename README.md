@@ -91,3 +91,23 @@ Admins: `!chaos 0-3`, `!spicymode on/off`, `!forget <n>`, `!intro`, `!off`, `!on
 With Docker: `docker build -t evilramzy . && docker run -it --env-file .env -v evilramzy_data:/data evilramzy`
 
 `npm test` runs the logic tests (no network needed).
+
+## Keeping it running on a Windows laptop
+
+The bot only works while the laptop is **on, awake and online** (Wi-Fi or hotspot). It needs the internet the whole time to reach WhatsApp and Gemini. When the connection drops it reconnects by itself, but messages sent while it was offline get no reply. The bot's phone doesn't need to stay online, but it must connect at least once every ~14 days or WhatsApp unlinks the bot.
+
+1. **Link once by hand:** `npm start`, scan the QR from WhatsApp Business (⋮ → Linked devices → Link a device), wait for `whatsapp connected`, then Ctrl+C.
+2. **Install autostart:**
+   ```
+   powershell -ExecutionPolicy Bypass -File scripts\install-autostart.ps1
+   ```
+   It now starts hidden whenever you log in to Windows, and restarts itself within ~10 seconds if it crashes or starts without internet.
+3. **Keep the laptop awake:** sleep off while plugged in, and closing the lid set to "Do nothing" (Control Panel → Power Options → *Choose what closing the lid does*).
+
+| Script (`scripts\`) | What it does |
+|---|---|
+| `bot-status.ps1` | Is it running? Plus the last log lines |
+| `stop-bot.ps1` | Stop it (it comes back at next login) |
+| `uninstall-autostart.ps1` | Stop it and remove autostart |
+
+Logs are in `data\logsot.log`. Only one copy can run per WhatsApp login. A second one (e.g. a manual `npm start` while autostart is running) exits immediately instead of fighting the first, so run `stop-bot.ps1` before running it by hand.
