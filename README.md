@@ -45,6 +45,8 @@ Everyone else keeps getting it. If someone says stop or seems uncomfortable, it 
 
 Search uses Gemini's built-in Google Search, so links come from real search results, not the model's memory. For books it goes for legal free copies first: OpenStax, LibreTexts, Open Textbook Library, MIT OCW, Internet Archive, Gutenberg, arXiv, and author or university pages. Links to piracy sites (LibGen, Z-Library, Anna's Archive, PDF Drive, Sci-Hub…) are removed from the results, from the bot's own text, and after following redirects for PDF downloads.
 
+**Search needs billing.** New free-tier Google projects get no Google Search allowance (search requests fail with a 429 while normal chat works). Without it, the bot still answers link requests, but without links: it names a site it's sure of (like openstax.org) or says it can't look it up right now, and never invents URLs. To get real links, enable billing on the Google Cloud project behind your API key.
+
 ## Chaos levels (per group, `!chaos 0-3`)
 
 | Level | Butt-in chance / cooldown | Clap-backs at AssignmentDey |
@@ -66,7 +68,7 @@ Admins: `!chaos 0-3`, `!spicymode on/off`, `!forget <n>`, `!off`, `!on`, `!mute`
 ## Setup
 
 1. Use a **spare WhatsApp number**. Baileys is unofficial, so the number can get banned.
-2. `cp .env.example .env`, then fill in `GEMINI_API_KEY` (free at aistudio.google.com) and `ADMIN_NUMBERS`.
+2. `cp .env.example .env`, then fill in `GEMINI_API_KEY` (free at aistudio.google.com) and `ADMIN_NUMBERS`. The default model is `gemini-3.5-flash`, falling back to `gemini-3.5-flash-lite` when it's overloaded or rate-limited.
 3. `npm install && npm start`, then scan the QR in the terminal from the bot phone (Linked devices).
 4. Give the bot's WhatsApp account a normal name and profile picture; that does a lot for the "real person" effect.
 5. Add it to your group. Reply to one of AssignmentDey's messages with `!whois`, put the digits in `NEMESIS_NUMBERS`, and restart.

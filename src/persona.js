@@ -108,7 +108,7 @@ export function wantsLink(text) {
 /**
  * Describe this turn. `kind`: direct | dm | buttin | assist | nemesis | roast | find.
  */
-export function situationBrief({ kind, speaker, text, quoted, roastTarget, roastContext, spicy = true, flirt = true, visual = null }) {
+export function situationBrief({ kind, speaker, text, quoted, roastTarget, roastContext, spicy = true, flirt = true, visual = null, searchDown = false }) {
   const lines = [];
   const subject = kind === 'roast' ? roastTarget : speaker;
   if (!flirt) lines.push(`FLIRT OFF for ${subject}: they opted out, no flirting or sexual stuff with them.`);
@@ -144,6 +144,12 @@ export function situationBrief({ kind, speaker, text, quoted, roastTarget, roast
 
   if (['direct', 'dm', 'assist'].includes(kind) && wantsCourseSlides(text)) {
     lines.push(`they want course slides/lecture material: don't search. point them to ${config.nemesisName} (${config.nemesisAskCommand} or tag it) or sakai, grudgingly, in character.`);
+  } else if (searchDown) {
+    lines.push(
+      "your web search is DOWN right now, you can't look anything up. don't invent links, urls or file names. " +
+        "you may name a well-known site you're sure of (e.g. openstax.org, libretexts.org, archive.org) and tell them what to search there, " +
+        "or say your data finish and they should try you later. keep it in character.",
+    );
   } else if (['direct', 'dm'].includes(kind) && wantsLink(text)) {
     lines.push('they seem to want a link/file/something from the web: search for it and bring it.');
   }

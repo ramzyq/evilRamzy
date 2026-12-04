@@ -8,10 +8,12 @@ const dataDir = path.join(os.tmpdir(), `evilramzy-test-${process.pid}`);
 process.env.DATA_DIR = dataDir;
 process.env.BOT_NAME = 'evilRamzy';
 delete process.env.BOT_ALIASES; // use the default
-process.env.GEMINI_MODEL = 'gemini-2.5-flash';
+process.env.GEMINI_MODEL = 'gemini-3.5-flash';
+process.env.GEMINI_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+process.env.GEMINI_API_KEY = 'test-key'; // never the real one; fetch is faked below
 
 const { createPolicy, CHAOS, asksGroup } = await import('../src/policy.js');
-const { buildRequest, humanize, parseOutput, remember, recentLinesBy, nameFor, isBlockedUrl, linksFrom } =
+const { buildRequest, humanize, parseOutput, remember, recentLinesBy, nameFor, isBlockedUrl, linksFrom, think } =
   await import('../src/brain.js');
 const memory = await import('../src/memory.js');
 const { wantsLink, wantsCourseSlides, systemPrompt } = await import('../src/persona.js');
@@ -276,4 +278,79 @@ test('course slides go to AssignmentDey, not a web search', () => {
   const book = buildRequest({ chatJid: 'c5', situation: { kind: 'direct', speaker: 'Kwame', text: 'ramzy send me the CLRS pdf' } });
   assert.match(book.contents[0].parts[0].text, /search for it and bring it/);
   assert.match(systemPrompt(), /# course slides -> AssignmentDey's job/);
+});
+
+/** Replace global fetch with a scripted fake for the duration of `fn`. */
+async function withFakeFetch(responses, fn) {
+  const real = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), body: JSON.parse(init.body) });
+    const next = responses.shift();
+    return new Response(JSON.stringify(next.body), { status: next.status });
+  };
+  try {
+    return { result: await fn(), calls };
+  } finally {
+    globalThis.fetch = real;
+  }
+}
+
+const okReply = (text) => ({
+  status: 200,
+  body: { candidates: [{ content: { parts: [{ text }] } }], usageMetadata: { totalTokenCount: 10 } },
+});
+
+test('thinking setting steps down when a model rejects it, and is remembered', async () => {
+  const situation = { kind: 'dm', speaker: 'Kofi', text: 'hi' };
+  const { result, calls } = await withFakeFetch(
+    [{ status: 400, body: { error: { message: 'Request contains an invalid argument.' } } }, okReply('yo')],
+    () => think({ chatJid: 'c6', situation }),
+  );
+  assert.deepEqual(result.bubbles, ['yo']);
+  assert.deepEqual(calls[0].body.generationConfig.thinkingConfig, { thinkingBudget: 0 });
+  assert.deepEqual(calls[1].body.generationConfig.thinkingConfig, { thinkingLevel: 'low' });
+  assert.match(calls[1].url, /gemini-3\.5-flash:generateContent/); // same model, no fallback needed
+
+  const again = await withFakeFetch([okReply('sup')], () => think({ chatJid: 'c6', situation }));
+  assert.deepEqual(again.calls[0].body.generationConfig.thinkingConfig, { thinkingLevel: 'low' });
+});
+
+test('overloaded or rate-limited main model falls back to the second model', async () => {
+  const situation = { kind: 'dm', speaker: 'Kofi', text: 'hi' };
+  const { result, calls } = await withFakeFetch(
+    [{ status: 503, body: { error: { message: 'high demand' } } }, okReply('ei')],
+    () => think({ chatJid: 'c7', situation }),
+  );
+  assert.deepEqual(result.bubbles, ['ei']);
+  assert.match(calls[0].url, /models\/gemini-3\.5-flash:/);
+  assert.match(calls[1].url, /models\/gemini-3\.5-flash-lite:/);
+
+  const bothBusy = await withFakeFetch(
+    [{ status: 429, body: { error: { message: 'quota' } } }, { status: 429, body: { error: { message: 'quota' } } }],
+    () => think({ chatJid: 'c7', situation }),
+  );
+  assert.deepEqual(bothBusy.result, { ok: false, reason: 'quota' });
+
+  const badRequest = await withFakeFetch(
+    [{ status: 403, body: { error: { message: 'API key not valid' } } }],
+    () => think({ chatJid: 'c7', situation }),
+  );
+  assert.equal(badRequest.calls.length, 1); // a bad key is not retried on the fallback
+  assert.deepEqual(badRequest.result, { ok: false, reason: 'api' });
+});
+
+test('when search quota is gone it still answers, without search and without made-up links', async () => {
+  const situation = { kind: 'dm', speaker: 'Ama', text: 'send me the openstax calculus pdf' };
+  const quota = { status: 429, body: { error: { message: 'You exceeded your current quota' } } };
+  const { result, calls } = await withFakeFetch(
+    [quota, quota, okReply("my search dey off now, check openstax.org yourself")],
+    () => think({ chatJid: 'c8', situation, search: true }),
+  );
+  assert.equal(result.ok, true);
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls[0].body.tools, [{ google_search: {} }]);
+  assert.equal(calls[2].body.tools, undefined);
+  assert.match(calls[2].body.contents[0].parts[0].text, /web search is DOWN/);
+  assert.ok(!/web search is DOWN/.test(calls[0].body.contents[0].parts[0].text));
 });

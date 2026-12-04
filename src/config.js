@@ -70,7 +70,9 @@ export const config = {
 
   gemini: {
     apiKey: str('GEMINI_API_KEY'),
-    model: str('GEMINI_MODEL', 'gemini-2.5-flash'),
+    model: str('GEMINI_MODEL', 'gemini-3.5-flash'),
+    // Used when the main model is overloaded, rate-limited or retired.
+    fallbackModel: str('GEMINI_FALLBACK_MODEL', 'gemini-3.5-flash-lite'),
     temperature: Number.parseFloat(str('GEMINI_TEMPERATURE', '1.0')) || 1.0,
     maxOutputTokens: int('GEMINI_MAX_OUTPUT_TOKENS', 400),
     timeoutMs: 45_000,
@@ -98,6 +100,7 @@ export function redacted() {
     adminCount: config.adminNumbers.length,
     geminiConfigured: Boolean(config.gemini.apiKey),
     model: config.gemini.model,
+    fallbackModel: config.gemini.fallbackModel,
     prefix: config.commandPrefix,
     dmEnabled: config.dmEnabled,
     defaultChaos: config.defaultChaos,
