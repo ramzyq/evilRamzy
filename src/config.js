@@ -62,7 +62,12 @@ export const config = {
 
   adminNumbers: numberList('ADMIN_NUMBERS'),
   commandPrefix: str('COMMAND_PREFIX', '!'),
-  dmEnabled: bool('DM_ENABLED', true),
+  // Off by default: DMs are ignored and nothing from them is stored or sent
+  // to Google. Admins can still drop stickers and use ! commands in DM.
+  dmEnabled: bool('DM_ENABLED', false),
+  // How much recent conversation is kept per chat (and sent with each reply).
+  memoryLines: Math.max(2, int('MEMORY_LINES', 15)),
+  memoryHours: Math.max(1, int('MEMORY_HOURS', 6)),
   defaultChaos: Math.min(3, Math.max(0, int('DEFAULT_CHAOS', 2))),
   // 0 off, 1 mild, 2 normal, 3 savage. Per chat with !roastmode.
   defaultRoast: Math.min(3, Math.max(0, int('DEFAULT_ROAST', 2))),

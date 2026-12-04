@@ -13,7 +13,7 @@ import { fetchPdf, looksLikePdf } from './files.js';
 import { startAdminServer } from './admin.js';
 import { acquireLock, releaseLock } from './lock.js';
 import { bubbleGapMs, noticeMs } from './pacing.js';
-import { flush as flushMemory } from './memory.js';
+import { enforceRetention, flush as flushMemory } from './memory.js';
 import { introMessage, wantsCourseSlides, wantsLink } from './persona.js';
 import { asksGroup, createPolicy } from './policy.js';
 import { addSticker, markUsed, startDescriber, stickerFile } from './stickers.js';
@@ -184,6 +184,24 @@ async function onMessage(msg) {
   const speaker = nemesis ? config.nemesisName : (msg.pushName || 'someone').trim();
   const isAdmin = ids.some((d) => config.adminNumbers.includes(d));
 
+  // --- DMs switched off -------------------------------------------------------
+  // Nothing from a DM is stored, sent to Google or answered. Admins keep their
+  // tools there (sticker drops and ! commands), handled without the model.
+  const dmOff = !inGroup && !config.dmEnabled;
+  if (dmOff) {
+    if (!isAdmin) return;
+    if (unwrapMessage(msg.message)?.stickerMessage) {
+      const item = await collectSticker(msg, true);
+      await whatsapp.react(msg, item ? '🔥' : '❌');
+      return;
+    }
+    if (!text.startsWith(config.commandPrefix)) return;
+    const result = commands.handle({ msg, chatJid, text, isAdmin, senderIds: ids });
+    if (typeof result === 'string') await whatsapp.reply(chatJid, result, { quoted: msg, typing: false });
+    else if (result) await whatsapp.reply(chatJid, 'DMs are off, use that one in a group', { quoted: msg, typing: false });
+    return;
+  }
+
   // --- Sticker stash --------------------------------------------------------
   // Every sticker people send gets saved (animated ones too). Stickers an admin
   // DMs the bot are hand-picked additions: save, react, and don't chat back.
@@ -345,6 +363,7 @@ async function main() {
   }
   process.on('exit', releaseLock);
   logger.info(redacted(), `starting ${config.botName}`);
+  if (enforceRetention()) logger.info({ lines: config.memoryLines, hours: config.memoryHours, dms: config.dmEnabled }, 'trimmed stored chat to the retention window');
   for (const problem of configProblems()) logger.warn(problem);
   await whatsapp.connect();
   startDescriber(describeSticker);

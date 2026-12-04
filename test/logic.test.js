@@ -762,3 +762,25 @@ test('assistant first: questions get a "just answer it" instruction; flirting on
   assert.ok(prompt.includes('never bring up sexual stuff yourself'));
   assert.ok(!prompt.includes('flirting is ON by default'));
 });
+
+test('privacy defaults: DMs off, short memory window, old/DM chat trimmed on startup', async () => {
+  assert.equal(config.dmEnabled, false);
+  assert.equal(config.memoryLines, 15);
+  assert.equal(config.memoryHours, 6);
+
+  const { introMessage } = await import('../src/persona.js');
+  assert.ok(introMessage().includes("i don't reply to DMs"));
+
+  // Only the last 15 lines are kept.
+  for (let i = 0; i < 30; i += 1) memory.remember('ret@g.us', 'Ama', `line ${i}`, ['9']);
+  assert.equal(memory.transcriptLines('ret@g.us').length, 14); // 15 kept, newest restated separately
+  // A DM conversation (from before DMs were turned off) is removed at startup,
+  // and lines older than 6 hours are dropped.
+  memory.remember('123@s.whatsapp.net', 'Kofi', 'private stuff', ['123']);
+  const later = Date.now() + 7 * 60 * 60 * 1000;
+  assert.equal(memory.enforceRetention(later), true);
+  assert.equal(memory.transcriptLines('123@s.whatsapp.net').length, 0);
+  assert.equal(memory.transcriptLines('ret@g.us').length, 0);
+  const saved = JSON.parse(fs.readFileSync(path.join(dataDir, 'memory.json'), 'utf8'));
+  assert.equal(saved.chats['123@s.whatsapp.net'], undefined);
+});

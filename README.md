@@ -10,7 +10,7 @@ A WhatsApp group member who happens to be a bot, and an assistant first: questio
 | You type its name ("evilRamzy" or "evilramzy", any case), @mention it, or reply to one of its messages | It answers in whatever mood fits: roast, flirt, joke, or rude-but-correct help |
 | You send it a picture or sticker, or reply to one and tag it | It actually looks at it: roasts the fit, laughs at the meme, matches the sticker energy, or reads a screenshot of code / an error / a question and answers it |
 | Someone posts a meme or pic in the group | It reacts uninvited more often than to text (3× the usual butt-in chance) |
-| You DM it | It chats privately (turn off with `DM_ENABLED=false`) |
+| You DM it | Nothing: DMs are off by default (`DM_ENABLED=false`), so DM messages aren't answered, stored or sent to Google. Admins can still DM it stickers and `!` commands. |
 | You ask it casually for a textbook or book ("abeg calculus vol 1 pdf") | It searches free legal sources itself and sends the link, plus the PDF as a file when there is one (up to 100 MB). No command needed. |
 | Someone asks the *group* "anyone get the slides?" | It often jumps in with the link, even untagged |
 | Normal group chatter | Sometimes it butts in uninvited. When it has nothing funny to say, it stays quiet. |
@@ -36,10 +36,16 @@ Everyone gets flirting and 18+ banter by default. Each person can switch it off 
 
 Everyone else keeps getting it. If someone says stop or seems uncomfortable, it backs off with them. Admins can turn 18+ off for a whole group with `!spicymode off`. It's raunchy and suggestive, not graphic: Google's Gemini terms ban sexually explicit output, and Google filters it regardless of settings.
 
+## Privacy
+
+- Each reply sends the recent chat (the window above) and that chat's saved memories to Google's Gemini API.
+- **Google's free tier may use API data to improve its products.** There's no switch for that in the API. To stop it, **enable billing** on the Google Cloud project behind your key; paid-tier data isn't used for training. Set `MONTHLY_TOKEN_CAP` to bound spending.
+- DMs are off by default. Everything else stays in `data/` on your machine (git-ignored).
+
 ## Memory (inside jokes)
 
 `data/memory.json` keeps, per chat:
-- **Recent conversation:** the last 40 lines (up to 48h), so a restart doesn't lose context
+- **Recent conversation:** the last 15 messages per chat, at most 6 hours old (`MEMORY_LINES`, `MEMORY_HOURS`). That's also all the chat history sent to Gemini with each reply. Older lines are deleted, including on startup when you shrink the window.
 - **Stickers:** `data/stickers/` (see Stickers below)
 - **Lore:** inside jokes, nicknames, running bits and who's beefing who. The bot saves these itself when something memorable happens (at most 2 per reply, never passwords, phone numbers or health stuff). You can add one with `!remember <joke>`, see them all with `!lore`, and admins can delete one with `!forget <number>`. Each chat keeps up to 80 entries; the oldest automatic ones are dropped first, while `!remember` entries are kept.
 

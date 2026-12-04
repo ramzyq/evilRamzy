@@ -1,7 +1,8 @@
 /**
  * What the bot remembers, per chat, saved to $DATA_DIR/memory.json so a
  * restart never wipes context:
- *   - transcript: the last few dozen lines of conversation (48h)
+ *   - transcript: the last MEMORY_LINES lines of conversation, at most
+ *     MEMORY_HOURS old (defaults: 15 lines, 6 hours)
  *   - lore: long-lived inside jokes, nicknames, running bits and facts people
  *     shared, written by the model itself ([[remember: ...]]) or by !remember
  */
@@ -11,8 +12,8 @@ import { config } from './config.js';
 import { logger } from './logger.js';
 import { truncate } from './util.js';
 
-const TRANSCRIPT_MAX = 40;
-const TRANSCRIPT_TTL_MS = 48 * 60 * 60 * 1000;
+const TRANSCRIPT_MAX = config.memoryLines;
+const TRANSCRIPT_TTL_MS = config.memoryHours * 60 * 60 * 1000;
 const LINE_MAX_CHARS = 400;
 const LORE_MAX = 80;
 const LORE_MAX_CHARS = 220;
@@ -29,6 +30,29 @@ function load() {
 
 const db = load();
 let saveTimer = null;
+
+/**
+ * Apply the current retention rules to what's already on disk: trim every
+ * transcript to the window, and drop DM conversations entirely while DMs are
+ * off. Runs once at startup, so shrinking the window takes effect at once.
+ */
+export function enforceRetention(now = Date.now()) {
+  let changed = false;
+  for (const [jid, c] of Object.entries(db.chats)) {
+    if (!jid.endsWith('@g.us') && !config.dmEnabled) {
+      delete db.chats[jid];
+      changed = true;
+      continue;
+    }
+    const kept = c.transcript.filter((l) => now - l.at < TRANSCRIPT_TTL_MS).slice(-TRANSCRIPT_MAX);
+    if (kept.length !== c.transcript.length) {
+      c.transcript = kept;
+      changed = true;
+    }
+  }
+  if (changed) flush();
+  return changed;
+}
 
 function scheduleSave() {
   if (saveTimer) return;
