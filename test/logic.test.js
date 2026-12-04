@@ -88,7 +88,7 @@ test('casual link requests are recognised, banter is not', () => {
 test('18+ and flirting are on by default; opt-outs switch them off per person', () => {
   const on = buildRequest({ chatJid: 'c2', situation: { kind: 'dm', speaker: 'Kofi', text: 'hi' } });
   assert.equal(sexualThreshold(on), 'BLOCK_ONLY_HIGH');
-  assert.match(on.contents[0].parts[0].text, /18\+ on for Kofi/);
+  assert.ok(on.contents[0].parts[0].text.includes('flirting/18+ with Kofi is allowed only if they start it'));
 
   const noSpicy = buildRequest({ chatJid: 'c2', situation: { kind: 'dm', speaker: 'Ama', text: 'hi', spicy: false } });
   assert.equal(sexualThreshold(noSpicy), 'BLOCK_MEDIUM_AND_ABOVE');
@@ -745,4 +745,20 @@ test('reaction and other tags work even when the model mangles the format', () =
   assert.deepEqual(mixed.bubbles, ['ei']);
   // Ordinary brackets in a message are left alone.
   assert.deepEqual(parseOutput('DCIT 301 (data structures) [week 3]').bubbles, ['DCIT 301 (data structures) [week 3]']);
+});
+
+test('assistant first: questions get a "just answer it" instruction; flirting only if they start it', async () => {
+  const { situationBrief, looksLikeRequest } = await import('../src/persona.js');
+  for (const q of ['evilramzy what is recursion', 'can you help me with my assignment', 'evilramzy explain normalization', 'evilramzy abeg send me the calculus pdf']) {
+    assert.ok(looksLikeRequest(q), q);
+    assert.ok(situationBrief({ kind: 'direct', speaker: 'A', text: q }).includes('this is a question or request: answer it properly'), q);
+  }
+  for (const b of ['lmaooo', 'evilramzy you look nice today', 'evilramzy you be useless bot roast me']) {
+    assert.ok(!looksLikeRequest(b), b);
+  }
+  const prompt = systemPrompt();
+  assert.ok(prompt.includes('first and foremost you\'re genuinely useful'));
+  assert.ok(prompt.includes('never start flirting yourself, and never flirt in reply to a question or request'));
+  assert.ok(prompt.includes('never bring up sexual stuff yourself'));
+  assert.ok(!prompt.includes('flirting is ON by default'));
 });

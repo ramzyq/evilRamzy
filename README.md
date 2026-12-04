@@ -1,6 +1,6 @@
 # evilRamzy 😈
 
-A WhatsApp group member who happens to be a bot. It roasts, flirts (18+ by default), jokes, finds links and textbooks, remembers inside jokes, and texts like a person: lowercase, short bursts, reactions, typos-allowed energy. It speaks English, Ghanaian Pidgin and Twi, matching however you talk to it. It's the sworn enemy of **Steeze Smartbot**.
+A WhatsApp group member who happens to be a bot, and an assistant first: questions, explanations, code, maths and books get a straight, useful answer. Personality comes second and only when invited: it roasts when asked or provoked, and flirts only when someone flirts first. It roasts, flirts (18+ by default), jokes, finds links and textbooks, remembers inside jokes, and texts like a person: lowercase, short bursts, reactions, typos-allowed energy. It speaks English, Ghanaian Pidgin and Twi, matching however you talk to it. It's the sworn enemy of **Steeze Smartbot**.
 
 ## How it behaves
 
