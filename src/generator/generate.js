@@ -153,7 +153,13 @@ const bareOption = (o) => str(o).replace(/^[A-Ja-j][.)]\s+/, '');
 
 function fromQuiz(raw, want) {
   const valid = (Array.isArray(raw.questions) ? raw.questions : [])
-    .map((q) => ({ question: str(q?.question), options: strs(q?.options).map(bareOption), correct: Number(q?.correct_option), explanation: str(q?.explanation) }))
+    .map((q) => ({
+      // Fix the model's occasional "True or Field:" style slips.
+      question: str(q?.question).replace(/^true\s+or\s+f[a-z]*\s*[:?]/i, 'True or False:'),
+      options: strs(q?.options).map(bareOption),
+      correct: Number(q?.correct_option),
+      explanation: str(q?.explanation),
+    }))
     .filter((q) => q.question && q.options.length >= 2 && Number.isInteger(q.correct) && q.correct >= 1 && q.correct <= q.options.length);
   if (!valid.length || (want && valid.length < Math.ceil(want * 0.7))) return null;
   return {

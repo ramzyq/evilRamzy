@@ -12,6 +12,8 @@ import * as commands from './commands.js';
 import { fetchPdf, looksLikePdf } from './files.js';
 import { startAdminServer } from './admin.js';
 import { extractSource } from './generator/extract.js';
+import { fetchLinkedSource, findLink } from './generator/fetchSource.js';
+import { MAX_PAGES_WITHOUT_RANGE, MAX_RANGE_PAGES, parsePages, pdfPageCount, slicePdf, withoutPages } from './generator/pages.js';
 import { generateDocument } from './generator/generate.js';
 import { renderDocument } from './generator/render.js';
 import { parseRequest } from './generator/request.js';
@@ -346,8 +348,16 @@ async function handleRoast({ msg, chatJid, ids, isAdmin, speaker, text, targetJi
 
 // --- !generate ---------------------------------------------------------------
 
+const MAX_SOURCE_BYTES = 60 * 1024 * 1024; // whole textbooks; cut to a page range before use
+
 const GENERATE_ERRORS = {
-  too_big: 'that file is too big for me (max ~15 MB). send a smaller one or split it',
+  too_big: 'too big for me in one go. for a pdf, ask for a page range (e.g. "pages 40-90"); otherwise send a smaller file',
+  folder: "that's a folder link. open the file itself in drive, copy its link (share → copy link) and send that",
+  not_public: "i can't open that link. make sure it's the file itself and it's shared as \"anyone with the link\"",
+  bad_link: "that link doesn't work for me, send a normal public link to the file",
+  blocked_site: "i don't pull from that site",
+  link_download: "couldn't download from that link, try again or send the file itself",
+  range_too_big: 'that range is too big, keep it to 200 pages or less',
   legacy: "that's an old .ppt/.doc file. save it as .pptx/.docx or pdf and send again",
   unsupported: 'i can read pdf, powerpoint (.pptx), word (.docx), text files and pictures',
   empty: "couldn't find any text in that file. if it's scanned, send it as a pdf or pictures",
@@ -378,12 +388,38 @@ async function handleGenerate({ msg, chatJid, ask, imageAttached, userKey }) {
   generating.add(userKey);
   const fail = (reason) => whatsapp.reply(chatJid, GENERATE_ERRORS[reason] ?? 'something went wrong, try again', { quoted: msg, typing: false });
   try {
-    // Source material: a document, else a picture, else none (topic only).
+    // A link in the request is a source too; a page range picks part of a PDF.
+    const link = findLink(ask);
+    const pages = parsePages(ask);
+    ask = withoutPages(link ? ask.replace(link, ' ') : ask);
+
+    // Source material: an attached / replied document, else a linked one,
+    // else a picture, else none (topic only).
     let sourceParts = [];
     let sourceLabel = '';
-    const file = await whatsapp.downloadDocument(msg);
+    let file = await whatsapp.downloadDocument(msg, MAX_SOURCE_BYTES);
     if (file?.error) return void (await fail(file.error));
+    if (!file && link) {
+      file = await fetchLinkedSource(link, MAX_SOURCE_BYTES);
+      if (file.error) return void (await fail(file.error === 'download' ? 'link_download' : file.error === 'blocked' ? 'blocked_site' : file.error));
+    }
     if (file) {
+      // Big PDFs (whole textbooks): use the pages asked for, or ask which.
+      if (file.mimetype === 'application/pdf' || /\.pdf$/i.test(file.fileName)) {
+        const count = await pdfPageCount(file.buffer).catch(() => null);
+        if (pages) {
+          if (pages.to - pages.from + 1 > MAX_RANGE_PAGES) return void (await fail('range_too_big'));
+          const cut = await slicePdf(file.buffer, pages.from, pages.to);
+          file = { ...file, buffer: cut.buffer, fileName: `${file.fileName} (pages ${cut.from}-${cut.to})` };
+        } else if (count && count > MAX_PAGES_WITHOUT_RANGE) {
+          await whatsapp.reply(
+            chatJid,
+            `that one has ${count} pages, too much in one go. tell me which pages, e.g. "${config.commandPrefix}generate ${ask || 'quiz'} pages 120-170" (max ${MAX_RANGE_PAGES} pages)`,
+            { quoted: msg, typing: false },
+          );
+          return;
+        }
+      }
       const src = await extractSource(file);
       if (src.error) return void (await fail(src.error));
       sourceParts = src.parts;

@@ -957,3 +957,52 @@ test('!generate command: needs a request or a file; examples otherwise', () => {
   const replyToFile = { message: { extendedTextMessage: { text: '!make notes', contextInfo: { participant: '1@s.whatsapp.net', quotedMessage: { documentMessage: { fileName: 'w3.pdf' } } } } } };
   assert.deepEqual(commands.handle({ ...g, msg: replyToFile, text: '!make notes' }), { generate: { ask: 'notes' } });
 });
+
+test('generate from a link: drive/docs links rewritten, local/private addresses refused, folders explained', async () => {
+  const { findLink, toDownloadUrl, isPrivateAddress, fetchLinkedSource } = await import('../src/generator/fetchSource.js');
+  const ask = 'quiz on scheduling pages 180-230 https://drive.google.com/file/d/1vFNMicyWjQ/view?usp=drivesdk.';
+  assert.equal(findLink(ask), 'https://drive.google.com/file/d/1vFNMicyWjQ/view?usp=drivesdk');
+  assert.equal(findLink('no link here'), null);
+
+  assert.deepEqual(toDownloadUrl('https://drive.google.com/file/d/ABC_123-x/view?usp=sharing'), { url: 'https://drive.google.com/uc?export=download&id=ABC_123-x' });
+  assert.deepEqual(toDownloadUrl('https://drive.google.com/open?id=XYZ'), { url: 'https://drive.google.com/uc?export=download&id=XYZ' });
+  assert.deepEqual(toDownloadUrl('https://drive.google.com/drive/folders/1ijx'), { folder: true });
+  assert.deepEqual(toDownloadUrl('https://docs.google.com/presentation/d/PRES1/edit#slide=id.p'), { url: 'https://docs.google.com/presentation/d/PRES1/export?format=pdf' });
+  assert.deepEqual(toDownloadUrl('https://docs.google.com/document/d/DOC1/edit'), { url: 'https://docs.google.com/document/d/DOC1/export?format=pdf' });
+  assert.deepEqual(toDownloadUrl('https://example.org/notes.pdf'), { url: 'https://example.org/notes.pdf' });
+
+  for (const ip of ['127.0.0.1', '10.0.0.5', '192.168.1.10', '172.20.0.1', '169.254.1.1', '100.64.0.1', '::1', 'fd00::1', '::ffff:127.0.0.1', '0.0.0.0']) {
+    assert.ok(isPrivateAddress(ip), ip);
+  }
+  for (const ip of ['8.8.8.8', '142.250.1.1', '2607:f8b0::1']) assert.ok(!isPrivateAddress(ip), ip);
+
+  // Never fetches anything on this machine or the local network (e.g. the sticker page).
+  assert.deepEqual(await fetchLinkedSource('http://localhost:3939/api/stickers', 1e6), { error: 'bad_link' });
+  assert.deepEqual(await fetchLinkedSource('http://127.0.0.1:3939/', 1e6), { error: 'bad_link' });
+  assert.deepEqual(await fetchLinkedSource('http://192.168.1.1/admin', 1e6), { error: 'bad_link' });
+  assert.deepEqual(await fetchLinkedSource('ftp://example.org/x.pdf', 1e6), { error: 'bad_link' });
+  assert.deepEqual(await fetchLinkedSource('https://drive.google.com/drive/folders/1ijx', 1e6), { error: 'folder' });
+});
+
+test('page ranges: parsed from the request, stripped from it, and cut out of the pdf', async () => {
+  const { parsePages, withoutPages, pdfPageCount, slicePdf } = await import('../src/generator/pages.js');
+  assert.deepEqual(parsePages('quiz pages 180-230'), { from: 180, to: 230 });
+  assert.deepEqual(parsePages('notes pp. 40 to 55'), { from: 40, to: 55 });
+  assert.deepEqual(parsePages('from page 10 to 30 make flashcards'), { from: 10, to: 30 });
+  assert.deepEqual(parsePages('quiz on page 12'), { from: 12, to: 12 });
+  assert.deepEqual(parsePages('pages 90-60'), { from: 60, to: 90 });
+  assert.equal(parsePages('20 questions on DCIT 301'), null);
+  assert.equal(withoutPages('20-question quiz pages 180-230 as pdf'), '20-question quiz as pdf');
+
+  const { renderDocument } = await import('../src/generator/render.js');
+  const long = {
+    title: 'Ten pages', subtitle: '',
+    sections: Array.from({ length: 10 }, (_, i) => ({ heading: `Answer key ${i}`, blocks: [{ type: 'answer', number: i + 1, text: `answer ${i}`, explanation: '', options: [], items: [] }] })),
+  };
+  const pdf = (await renderDocument(long, 'pdf')).buffer; // each answer section starts a new page
+  assert.equal(await pdfPageCount(pdf), 10);
+  const cut = await slicePdf(pdf, 3, 5);
+  assert.deepEqual([cut.from, cut.to, cut.total], [3, 5, 10]);
+  assert.equal(await pdfPageCount(cut.buffer), 3);
+  assert.equal(await pdfPageCount((await slicePdf(pdf, 8, 400)).buffer), 3); // clamped to the end
+});
