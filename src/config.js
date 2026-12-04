@@ -39,7 +39,7 @@ function wordList(name, fallback) {
 }
 
 const dataDir = path.resolve(str('DATA_DIR', './data'));
-const botName = str('BOT_NAME', 'EvilSteeze');
+const botName = str('BOT_NAME', 'evilRamzy');
 
 export const config = {
   dataDir,
@@ -47,8 +47,8 @@ export const config = {
   stateFile: path.join(dataDir, 'state.json'),
 
   botName,
-  // Words that summon the bot without an @mention ("steeze, what do you think?").
-  botAliases: wordList('BOT_ALIASES', `${botName},steeze`),
+  // Words that summon the bot without an @mention ("ramzy, what do you think?").
+  botAliases: wordList('BOT_ALIASES', `${botName},evil ramzy,ramzy`),
   creatorName: str('CREATOR_NAME'),
 
   nemesisName: str('NEMESIS_NAME', 'AssignmentDey'),

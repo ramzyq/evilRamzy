@@ -71,6 +71,8 @@ function addressesBot(msg, text) {
   if (mentionedJids(msg).some((j) => mine.includes(jidDigits(j)))) return true;
   const ctx = contextInfoOf(msg);
   if (ctx?.quotedMessage && mine.includes(jidDigits(ctx.participant))) return true;
+  // "/ramzy" and friends are AssignmentDey's commands, not someone calling us.
+  if (/^\s*\//.test(text)) return false;
   return callsBotByName(text, config.botAliases);
 }
 

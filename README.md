@@ -1,4 +1,4 @@
-# EvilSteeze 😈
+# evilRamzy 😈
 
 A WhatsApp group member who happens to be a bot. It roasts, flirts (18+ by default), jokes, finds links and textbooks, remembers inside jokes, and texts like a person: lowercase, short bursts, reactions, typos-allowed energy. It speaks English, Ghanaian Pidgin and Twi, matching however you talk to it. It's the sworn enemy of **AssignmentDey**.
 
@@ -6,7 +6,7 @@ A WhatsApp group member who happens to be a bot. It roasts, flirts (18+ by defau
 
 | Situation | What happens |
 |---|---|
-| You @mention it, reply to it, or say its name ("steeze…") | It answers in whatever mood fits: roast, flirt, joke, or rude-but-correct help |
+| You @mention it, reply to it, or say its name ("ramzy…") | It answers in whatever mood fits: roast, flirt, joke, or rude-but-correct help |
 | You send it a picture or sticker, or reply to one and tag it | It actually looks at it: roasts the fit, laughs at the meme, matches the sticker energy, or reads a screenshot of code / an error / a question and answers it |
 | Someone posts a meme or pic in the group | It reacts uninvited more often than to text (3× the usual butt-in chance) |
 | You DM it | It chats privately (turn off with `DM_ENABLED=false`) |
@@ -71,6 +71,6 @@ Admins: `!chaos 0-3`, `!spicymode on/off`, `!forget <n>`, `!off`, `!on`, `!mute`
 4. Give the bot's WhatsApp account a normal name and profile picture; that does a lot for the "real person" effect.
 5. Add it to your group. Reply to one of AssignmentDey's messages with `!whois`, put the digits in `NEMESIS_NUMBERS`, and restart.
 
-With Docker: `docker build -t evilsteeze . && docker run -it --env-file .env -v evilsteeze_data:/data evilsteeze`
+With Docker: `docker build -t evilramzy . && docker run -it --env-file .env -v evilramzy_data:/data evilramzy`
 
 `npm test` runs the logic tests (no network needed).

@@ -4,10 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const dataDir = path.join(os.tmpdir(), `evilsteeze-test-${process.pid}`);
+const dataDir = path.join(os.tmpdir(), `evilramzy-test-${process.pid}`);
 process.env.DATA_DIR = dataDir;
-process.env.BOT_NAME = 'EvilSteeze';
-process.env.BOT_ALIASES = 'EvilSteeze,steeze';
+process.env.BOT_NAME = 'evilRamzy';
+process.env.BOT_ALIASES = 'evilRamzy,evil ramzy,ramzy';
 process.env.GEMINI_MODEL = 'gemini-2.5-flash';
 
 const { createPolicy, CHAOS, asksGroup } = await import('../src/policy.js');
@@ -24,10 +24,11 @@ const sexualThreshold = (body) =>
   body.safetySettings.find((s) => s.category === 'HARM_CATEGORY_SEXUALLY_EXPLICIT').threshold;
 
 test('alias detection matches whole words only', () => {
-  const aliases = ['evilsteeze', 'steeze'];
-  assert.ok(callsBotByName('Steeze, you dey?', aliases));
-  assert.ok(callsBotByName('ei evilsteeze!!', aliases));
-  assert.ok(!callsBotByName('the steezed look', aliases));
+  const aliases = ['evilramzy', 'evil ramzy', 'ramzy'];
+  assert.ok(callsBotByName('Ramzy, you dey?', aliases));
+  assert.ok(callsBotByName('ei evilRamzy!!', aliases));
+  assert.ok(callsBotByName('Evil Ramzy where you dey', aliases));
+  assert.ok(!callsBotByName('the ramzyd look', aliases));
 });
 
 test('user rate limit warns once, then goes silent', () => {
@@ -64,7 +65,7 @@ test('butt-ins and assists respect cooldowns', () => {
 });
 
 test('casual link requests are recognised, banter is not', () => {
-  assert.ok(wantsLink('steeze abeg send me the pdf for CLRS'));
+  assert.ok(wantsLink('ramzy abeg send me the pdf for CLRS'));
   assert.ok(wantsLink('where can i get the DCIT 301 textbook'));
   assert.ok(wantsLink('drop the link'));
   assert.ok(!wantsLink('chale this lecturer dey vex me'));
@@ -113,7 +114,7 @@ test('output parsing: bubbles, reactions, memories, pass', () => {
 });
 
 test('humanize removes chatbot tells and piracy links', () => {
-  assert.equal(humanize('EvilSteeze: herh, sit down'), 'herh, sit down');
+  assert.equal(humanize('evilRamzy: herh, sit down'), 'herh, sit down');
   assert.equal(humanize('ok — fine'), 'ok, fine');
   assert.equal(humanize('**big** deal'), '*big* deal');
   assert.equal(humanize('# Title'), 'Title');
@@ -122,14 +123,14 @@ test('humanize removes chatbot tells and piracy links', () => {
 
 test('memory: transcript + lore persist and feed the prompt', () => {
   remember('chat1', 'Kofi', 'chale who dey go Night Market?', ['111']);
-  remember('chat1', 'Ama', 'steeze roast Kofi', ['222']);
+  remember('chat1', 'Ama', 'ramzy roast Kofi', ['222']);
   assert.ok(memory.addLore('chat1', 'Kofi is "Ghana man time" king, always 2 hours late'));
   assert.equal(memory.addLore('chat1', 'kofi is ghana man time king always 2 hours late'), false); // dupe
-  const body = buildRequest({ chatJid: 'chat1', situation: { kind: 'direct', speaker: 'Ama', text: 'steeze roast Kofi' } });
+  const body = buildRequest({ chatJid: 'chat1', situation: { kind: 'direct', speaker: 'Ama', text: 'ramzy roast Kofi' } });
   const prompt = body.contents[0].parts[0].text;
   assert.match(prompt, /THINGS YOU REMEMBER about this chat:\n- Kofi is "Ghana man time" king/);
   assert.match(prompt, /\[Kofi\]: chale who dey go Night Market\?/);
-  assert.ok(!prompt.includes('[Ama]: steeze roast Kofi')); // newest line not duplicated
+  assert.ok(!prompt.includes('[Ama]: ramzy roast Kofi')); // newest line not duplicated
   assert.equal(recentLinesBy('chat1', ['111']), '- "chale who dey go Night Market?"');
   assert.equal(nameFor('chat1', '222'), 'Ama');
 
@@ -224,7 +225,7 @@ test('images and still stickers are seen; animated stickers are skipped', () => 
   const reply = {
     message: {
       extendedTextMessage: {
-        text: 'steeze rate this',
+        text: 'ramzy rate this',
         contextInfo: { participant: '1@s.whatsapp.net', quotedMessage: { stickerMessage: { isAnimated: false } } },
       },
     },
@@ -250,25 +251,25 @@ test('the turn tells the model a picture is attached', () => {
   assert.equal(img.contents[0].parts[1].inlineData.mimeType, 'image/jpeg');
   const quotedSticker = buildRequest({
     chatJid: 'c4',
-    situation: { kind: 'direct', speaker: 'Esi', text: 'steeze wetin be this', quoted: { text: '[sticker]', author: 'Kofi', visual: 'sticker' } },
+    situation: { kind: 'direct', speaker: 'Esi', text: 'ramzy wetin be this', quoted: { text: '[sticker]', author: 'Kofi', visual: 'sticker' } },
   });
   assert.match(quotedSticker.contents[0].parts[0].text, /replying to Kofi: "\[sticker\]" \(that sticker is attached too\)/);
   assert.match(systemPrompt(), /never bodies, weight, skin/);
 });
 
 test('course slides go to AssignmentDey, not a web search', () => {
-  assert.ok(wantsCourseSlides('steeze abeg send me the DCIT 301 slides'));
+  assert.ok(wantsCourseSlides('ramzy abeg send me the DCIT 301 slides'));
   assert.ok(wantsCourseSlides('anyone get the lecture notes for stat 333?'));
   assert.ok(wantsCourseSlides('who get the ppt for yesterday'));
   assert.ok(!wantsCourseSlides('slides on dijkstra algorithm online'));
   assert.ok(!wantsCourseSlides('send me the CLRS pdf'));
 
-  const direct = buildRequest({ chatJid: 'c5', situation: { kind: 'direct', speaker: 'Kwame', text: 'steeze send the DCIT 301 slides' } });
+  const direct = buildRequest({ chatJid: 'c5', situation: { kind: 'direct', speaker: 'Kwame', text: 'ramzy send the DCIT 301 slides' } });
   const t = direct.contents[0].parts[0].text;
   assert.match(t, /course slides\/lecture material: don't search\. point them to AssignmentDey \(\/ask or tag it\)/);
   assert.ok(!t.includes('search for it and bring it'));
 
-  const book = buildRequest({ chatJid: 'c5', situation: { kind: 'direct', speaker: 'Kwame', text: 'steeze send me the CLRS pdf' } });
+  const book = buildRequest({ chatJid: 'c5', situation: { kind: 'direct', speaker: 'Kwame', text: 'ramzy send me the CLRS pdf' } });
   assert.match(book.contents[0].parts[0].text, /search for it and bring it/);
   assert.match(systemPrompt(), /# course slides -> AssignmentDey's job/);
 });
