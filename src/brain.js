@@ -133,16 +133,21 @@ function toolsFor(search, situation) {
 /**
  * How to switch thinking off differs per model: most Flash models accept
  * thinkingBudget 0, some (e.g. 3.5 Flash-Lite) reject it but accept
- * thinkingLevel "low", and a few take neither. Start with the cheapest and
- * step down on a 400, remembering what worked for each model.
+ * thinkingLevel "minimal", and a few take neither. Start with the cheapest
+ * and step down on a 400, remembering what worked for each model. Lite
+ * models skip straight to "minimal" (measured: budget 0 is rejected).
  */
-const THINKING_MODES = ['budget0', 'levelLow', 'none'];
+const THINKING_MODES = ['budget0', 'levelMinimal', 'levelLow', 'none'];
 const thinkingMode = new Map(); // model -> index into THINKING_MODES
 
+const initialThinkingMode = (model) => (/lite/i.test(model) ? 1 : 0);
+
 function thinkingConfigFor(model) {
-  switch (THINKING_MODES[thinkingMode.get(model) ?? 0]) {
+  switch (THINKING_MODES[thinkingMode.get(model) ?? initialThinkingMode(model)]) {
     case 'budget0':
       return { thinkingBudget: 0 };
+    case 'levelMinimal':
+      return { thinkingLevel: 'minimal' };
     case 'levelLow':
       return { thinkingLevel: 'low' };
     default:
@@ -151,7 +156,7 @@ function thinkingConfigFor(model) {
 }
 
 function downgradeThinking(model) {
-  const next = (thinkingMode.get(model) ?? 0) + 1;
+  const next = (thinkingMode.get(model) ?? initialThinkingMode(model)) + 1;
   if (next >= THINKING_MODES.length) return false;
   thinkingMode.set(model, next);
   return true;
@@ -271,21 +276,24 @@ export function chooseBookLinks(results, linkRefs) {
 // --- Calling Gemini -------------------------------------------------------------
 
 /**
- * One generateContent call. `makeBody(model)` builds the request. Returns
- * { data } or { error: { status, message, retryable } }. A 400 caused by the
- * thinking setting is retried here with the next mode.
+ * One generateContent call. `makeBody(model)` builds the request; `signal`
+ * lets a race cancel the loser. Returns { data } or
+ * { error: { status, message, retryable } }. A 400 caused by the thinking
+ * setting is retried here with the next mode.
  */
-async function callModel(model, makeBody) {
+async function callModel(model, makeBody, signal) {
   for (;;) {
     let resp;
     try {
+      const timeout = AbortSignal.timeout(config.gemini.timeoutMs);
       resp = await fetch(`${API_ROOT}/${encodeURIComponent(model)}:generateContent`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-goog-api-key': config.gemini.apiKey },
         body: JSON.stringify(makeBody(model)),
-        signal: AbortSignal.timeout(config.gemini.timeoutMs),
+        signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
       });
     } catch (err) {
+      if (signal?.aborted) return { error: { status: 'cancelled', message: 'lost the race', retryable: false } };
       const timeout = err.name === 'TimeoutError' || err.name === 'AbortError';
       return { error: { status: timeout ? 'timeout' : 'network', message: err.cause?.code ?? err.message, retryable: true } };
     }
@@ -298,29 +306,105 @@ async function callModel(model, makeBody) {
       continue;
     }
     // Overloaded (503), rate-limited (429), retired for new users (404) or a
-    // server hiccup: worth trying the fallback model.
+    // server hiccup: worth trying the other model.
     const retryable = [404, 429, 500, 503, 504].includes(resp.status);
     return { error: { status: resp.status, message, retryable } };
   }
 }
 
-const modelChain = () =>
-  [config.gemini.model, config.gemini.fallbackModel].filter((m, i, all) => m && all.indexOf(m) === i);
+// --- Model health -------------------------------------------------------------
+// A model that just failed or was slow starts second for a while, so one
+// overloaded model doesn't add its delay to every reply.
 
-/** Try the main model, then the fallback on retryable errors. */
+const HEALTH_WINDOW_MS = 2 * 60 * 1000;
+const health = new Map(); // model -> { badUntil }
+
+function noteResult(model, { ok, ms }) {
+  const slow = ok && ms > config.gemini.hedgeMs;
+  if (!ok || slow) health.set(model, { badUntil: Date.now() + HEALTH_WINDOW_MS });
+  else health.delete(model);
+}
+
+const isHealthy = (model) => (health.get(model)?.badUntil ?? 0) < Date.now();
+
+/** Configured models, healthy ones first (main model first among equals). */
+export function modelOrder() {
+  const models = [config.gemini.model, config.gemini.fallbackModel].filter((m, i, all) => m && all.indexOf(m) === i);
+  return [...models.filter(isHealthy), ...models.filter((m) => !isHealthy(m))];
+}
+
+/** For tests. */
+export function _resetModelHealth() {
+  health.clear();
+  thinkingMode.clear();
+}
+
+/**
+ * Ask the first model; if it fails, or hasn't answered within hedgeMs, ask
+ * the second one too and take whichever answers first. The slower request
+ * is cancelled. Errors only come back when no model could answer.
+ */
 async function callWithFallback(makeBody) {
-  let lastError = null;
-  for (const model of modelChain()) {
-    const result = await callModel(model, makeBody);
-    if (result.data) {
-      if (model !== config.gemini.model) logger.info({ model }, 'answered by fallback model');
-      return { data: result.data };
-    }
-    lastError = result.error;
-    logger.error({ model, status: lastError.status, err: lastError.message }, 'gemini request failed');
-    if (!lastError.retryable) break;
-  }
-  return { error: lastError };
+  const [first, second] = modelOrder();
+
+  return new Promise((resolve) => {
+    let done = false;
+    let running = 0;
+    let secondStarted = !second;
+    let lastError = null;
+    const racers = [];
+
+    const finish = (value, winner = null) => {
+      if (done) return;
+      done = true;
+      clearTimeout(hedgeTimer);
+      for (const r of racers) {
+        // A model that was still thinking when the other one answered was too
+        // slow: it goes second for a while.
+        if (winner && r.model !== winner && !r.settled) noteResult(r.model, { ok: false });
+        r.ctrl.abort();
+      }
+      resolve(value);
+    };
+
+    const start = (model) => {
+      running += 1;
+      const racer = { model, ctrl: new AbortController(), settled: false };
+      racers.push(racer);
+      const t0 = Date.now();
+      callModel(model, makeBody, racer.ctrl.signal).then((result) => {
+        racer.settled = true;
+        running -= 1;
+        if (done) return;
+        if (result.data) {
+          noteResult(model, { ok: true, ms: Date.now() - t0 });
+          if (model !== config.gemini.model) logger.info({ model, ms: Date.now() - t0 }, 'answered by the other model');
+          finish({ data: result.data }, model);
+          return;
+        }
+        lastError = result.error;
+        noteResult(model, { ok: false });
+        logger.error({ model, status: lastError.status, err: lastError.message }, 'gemini request failed');
+        if (lastError.retryable && !secondStarted) {
+          secondStarted = true;
+          start(second);
+        } else if (running === 0 && (secondStarted || !lastError.retryable)) {
+          finish({ error: lastError });
+        }
+      });
+    };
+
+    const hedgeTimer = second
+      ? setTimeout(() => {
+          if (done || secondStarted) return;
+          logger.info({ slow: first, also: second }, 'first model is slow, asking the other one too');
+          secondStarted = true;
+          start(second);
+        }, config.gemini.hedgeMs)
+      : null;
+
+    start(first);
+  });
 }
 
 function reasonFor(status) {
@@ -436,7 +520,7 @@ export async function describeSticker(buffer, animated = false) {
     contents: [{ role: 'user', parts: [{ text: STICKER_PROMPT }, { inlineData: { mimeType: 'image/webp', data: buffer.toString('base64') } }] }],
     generationConfig: { ...generationConfigFor(model), temperature: 0.3, maxOutputTokens: 60 },
   });
-  const models = [config.gemini.fallbackModel, config.gemini.model].filter((m, i, all) => m && all.indexOf(m) === i);
+  const models = modelOrder();
   for (const model of models) {
     const { data, error } = await callModel(model, makeBody);
     if (data) {

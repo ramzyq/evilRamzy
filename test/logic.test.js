@@ -25,7 +25,7 @@ const commands = await import('../src/commands.js');
 const { config } = await import('../src/config.js');
 const books = await import('../src/books.js');
 const stickers = await import('../src/stickers.js');
-const { chooseBookLinks } = await import('../src/brain.js');
+const { chooseBookLinks, modelOrder, _resetModelHealth } = await import('../src/brain.js');
 
 const sexualThreshold = (body) =>
   body.safetySettings.find((s) => s.category === 'HARM_CATEGORY_SEXUALLY_EXPLICIT').threshold;
@@ -297,6 +297,7 @@ test('course slides go to Steeze Smartbot, not a web search', () => {
 
 /** Replace global fetch with a scripted fake for the duration of `fn`. */
 async function withFakeFetch(responses, fn) {
+  _resetModelHealth();
   const real = globalThis.fetch;
   const calls = [];
   globalThis.fetch = async (url, init) => {
@@ -324,11 +325,22 @@ test('thinking setting steps down when a model rejects it, and is remembered', a
   );
   assert.deepEqual(result.bubbles, ['yo']);
   assert.deepEqual(calls[0].body.generationConfig.thinkingConfig, { thinkingBudget: 0 });
-  assert.deepEqual(calls[1].body.generationConfig.thinkingConfig, { thinkingLevel: 'low' });
+  assert.deepEqual(calls[1].body.generationConfig.thinkingConfig, { thinkingLevel: 'minimal' });
   assert.match(calls[1].url, /gemini-3\.5-flash:generateContent/); // same model, no fallback needed
 
-  const again = await withFakeFetch([okReply('sup')], () => think({ chatJid: 'c6', situation }));
-  assert.deepEqual(again.calls[0].body.generationConfig.thinkingConfig, { thinkingLevel: 'low' });
+  // Remembered for the next message (withFakeFetch resets, so call think directly).
+  const real = globalThis.fetch;
+  let body;
+  globalThis.fetch = async (url, init) => {
+    body = JSON.parse(init.body);
+    return new Response(JSON.stringify(okReply('sup').body), { status: 200 });
+  };
+  try {
+    await think({ chatJid: 'c6', situation });
+  } finally {
+    globalThis.fetch = real;
+  }
+  assert.deepEqual(body.generationConfig.thinkingConfig, { thinkingLevel: 'minimal' });
 });
 
 test('overloaded or rate-limited main model falls back to the second model', async () => {
@@ -376,6 +388,7 @@ test('google search out of quota -> falls back to the free book finder', async (
 
 /** Fake fetch that answers by URL: Gemini calls get scripted replies in order, anything else goes to `other`. */
 async function withRoutedFetch(geminiReplies, other, fn) {
+  _resetModelHealth();
   const real = globalThis.fetch;
   const calls = [];
   globalThis.fetch = async (url, init) => {
@@ -511,4 +524,67 @@ test('lock: a second copy is refused while the first is alive; stale locks are t
   assert.equal(fs.readFileSync(lockFile, 'utf8'), String(process.pid));
   releaseLock();
   assert.equal(fs.existsSync(lockFile), false);
+});
+
+test('lite models start with thinkingLevel minimal (they reject a zero budget)', () => {
+  _resetModelHealth();
+  const lite = buildRequest({ chatJid: 'c10', situation: { kind: 'dm', speaker: 'A', text: 'x' }, model: 'gemini-3.5-flash-lite' });
+  assert.deepEqual(lite.generationConfig.thinkingConfig, { thinkingLevel: 'minimal' });
+  const full = buildRequest({ chatJid: 'c10', situation: { kind: 'dm', speaker: 'A', text: 'x' }, model: 'gemini-3.5-flash' });
+  assert.deepEqual(full.generationConfig.thinkingConfig, { thinkingBudget: 0 });
+});
+
+test('a slow model gets raced: the other answers first, the slow call is cancelled, and it goes second next time', async () => {
+  _resetModelHealth();
+  const savedHedge = config.gemini.hedgeMs;
+  config.gemini.hedgeMs = 50;
+  const real = globalThis.fetch;
+  const seen = [];
+  let slowAborted = false;
+  globalThis.fetch = (url, init) => {
+    const u = String(url);
+    seen.push(u);
+    if (u.includes('/gemini-3.5-flash:')) {
+      // The "overloaded" model: never answers unless cancelled.
+      return new Promise((_, reject) => {
+        init.signal.addEventListener('abort', () => {
+          slowAborted = true;
+          reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+        });
+      });
+    }
+    return Promise.resolve(new Response(JSON.stringify(okReply('quick one').body), { status: 200 }));
+  };
+  try {
+    const started = Date.now();
+    const r = await think({ chatJid: 'c11', situation: { kind: 'dm', speaker: 'Ama', text: 'hey' } });
+    assert.deepEqual(r.bubbles, ['quick one']);
+    assert.ok(Date.now() - started < 2000, 'answered without waiting for the slow model');
+    assert.ok(slowAborted, 'the slow request was cancelled');
+    assert.match(seen[0], /gemini-3\.5-flash:/);
+    assert.match(seen[1], /gemini-3\.5-flash-lite:/);
+    // The slow model is now considered unhealthy: the fast one goes first.
+    assert.deepEqual(modelOrder(), ['gemini-3.5-flash-lite', 'gemini-3.5-flash']);
+  } finally {
+    globalThis.fetch = real;
+    config.gemini.hedgeMs = savedHedge;
+    _resetModelHealth();
+  }
+});
+
+test('reply pacing: off = no pauses, fast = short, natural = realistic', async () => {
+  const pacing = await import('../src/pacing.js');
+  const saved = config.replyDelays;
+  try {
+    config.replyDelays = 'off';
+    assert.equal(pacing.typingMs('x'.repeat(60)), 0);
+    assert.equal(pacing.noticeMs(false), 0);
+    config.replyDelays = 'fast';
+    assert.ok(pacing.typingMs('x'.repeat(60)) <= 2000);
+    assert.equal(pacing.noticeMs(false), 0); // DMs: no extra pause in fast mode
+    config.replyDelays = 'natural';
+    assert.ok(pacing.typingMs('x'.repeat(60)) >= 5000);
+  } finally {
+    config.replyDelays = saved;
+  }
 });

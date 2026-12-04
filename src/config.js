@@ -70,12 +70,16 @@ export const config = {
 
   gemini: {
     apiKey: str('GEMINI_API_KEY'),
-    model: str('GEMINI_MODEL', 'gemini-3.5-flash'),
-    // Used when the main model is overloaded, rate-limited or retired.
-    fallbackModel: str('GEMINI_FALLBACK_MODEL', 'gemini-3.5-flash-lite'),
+    // Lite answers in ~1.5s; full 3.5 Flash was taking 50-60s on free-tier
+    // keys when measured, so it's the backup rather than the default.
+    model: str('GEMINI_MODEL', 'gemini-3.5-flash-lite'),
+    // Raced against the main model when that one is slow or failing.
+    fallbackModel: str('GEMINI_FALLBACK_MODEL', 'gemini-3.5-flash'),
+    // If the first model hasn't answered after this long, ask the other too.
+    hedgeMs: int('GEMINI_HEDGE_MS', 5000),
     temperature: Number.parseFloat(str('GEMINI_TEMPERATURE', '0.8')) || 0.8,
     maxOutputTokens: int('GEMINI_MAX_OUTPUT_TOKENS', 400),
-    timeoutMs: 45_000,
+    timeoutMs: 30_000,
   },
 
   // Gemini's built-in Google Search. Needs billing on the Google project:
@@ -90,6 +94,14 @@ export const config = {
   userRateWindowMs: int('USER_RATE_WINDOW_MIN', 10) * 60_000,
   monthlyTokenCap: int('MONTHLY_TOKEN_CAP', 3_000_000),
   maxReplyChars: int('MAX_REPLY_CHARS', 700),
+
+  // Human-looking pauses before replying:
+  //   off     - reply as soon as the model answers
+  //   fast    - "typing..." shows at once, short pause (default)
+  //   natural - realistic reading/typing time (slow: ~5-10s a message)
+  replyDelays: ['off', 'fast', 'natural'].includes(str('REPLY_DELAYS', 'fast').toLowerCase())
+    ? str('REPLY_DELAYS', 'fast').toLowerCase()
+    : 'fast',
 
   logLevel: str('LOG_LEVEL', 'info'),
 };

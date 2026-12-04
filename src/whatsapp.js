@@ -12,7 +12,8 @@ import * as baileys from '@whiskeysockets/baileys';
 
 import { config } from './config.js';
 import { baileysLogger, logger } from './logger.js';
-import { jidDigits, quotedInfoOf, randomBetween, sleep, unwrapMessage, visualOf } from './util.js';
+import { typingMs } from './pacing.js';
+import { jidDigits, quotedInfoOf, sleep, unwrapMessage, visualOf } from './util.js';
 
 const makeWASocket = baileys.default ?? baileys.makeWASocket;
 const {
@@ -157,6 +158,14 @@ export function createWhatsApp({ onMessage, onJoinedGroup }) {
     });
   }
 
+  /** Show "typing..." right away (while the model thinks). Never blocks a reply. */
+  function startTyping(jid) {
+    if (!sock || !connected) return;
+    sock.presenceSubscribe(jid)
+      .then(() => sock.sendPresenceUpdate('composing', jid))
+      .catch(() => {});
+  }
+
   /** Blue ticks, like a person opening the chat. */
   async function markRead(msg) {
     try {
@@ -183,10 +192,10 @@ export function createWhatsApp({ onMessage, onJoinedGroup }) {
   async function reply(jid, text, { quoted, mentions, typing = true } = {}) {
     if (!sock || !connected) return null;
     try {
-      if (typing) {
-        await sock.presenceSubscribe(jid).catch(() => {});
+      const ms = typing ? typingMs(text) : 0;
+      if (ms > 0) {
         await sock.sendPresenceUpdate('composing', jid).catch(() => {});
-        await sleep(Math.min(9000, 700 + text.length * randomBetween(110, 160)));
+        await sleep(ms);
         await sock.sendPresenceUpdate('paused', jid).catch(() => {});
       }
       return await sock.sendMessage(jid, { text, ...(mentions?.length ? { mentions } : {}) }, quoted ? { quoted } : {});
@@ -279,7 +288,7 @@ export function createWhatsApp({ onMessage, onJoinedGroup }) {
   }
 
   return {
-    connect, reply, react, markRead, sendDocument, sendSticker, downloadSticker, extractImages, botNumbers,
+    connect, reply, react, markRead, startTyping, sendDocument, sendSticker, downloadSticker, extractImages, botNumbers,
     isConnected: () => connected,
   };
 }

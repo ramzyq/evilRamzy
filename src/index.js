@@ -11,6 +11,7 @@ import { describeSticker, nameFor, recentLinesBy, remember, think } from './brai
 import * as commands from './commands.js';
 import { fetchPdf, looksLikePdf } from './files.js';
 import { acquireLock, releaseLock } from './lock.js';
+import { bubbleGapMs, noticeMs } from './pacing.js';
 import { flush as flushMemory } from './memory.js';
 import { introMessage, wantsCourseSlides, wantsLink } from './persona.js';
 import { asksGroup, createPolicy } from './policy.js';
@@ -109,13 +110,13 @@ async function deliver({ chatJid, msg, result, kind, mention }) {
       mentions: i === 0 && mention ? [mention.jid] : undefined,
     });
     remember(chatJid, 'You', bubble, whatsapp.botNumbers());
-    if (i < result.bubbles.length - 1) await sleep(randomBetween(300, 1200));
+    if (i < result.bubbles.length - 1) await sleep(bubbleGapMs());
   }
 
   if (result.sticker) {
     const sticker = stickerFile(result.sticker);
     if (sticker) {
-      if (result.bubbles.length) await sleep(randomBetween(400, 1500));
+      if (result.bubbles.length) await sleep(bubbleGapMs());
       await whatsapp.sendSticker(chatJid, sticker.buffer);
       markUsed(result.sticker);
       remember(chatJid, 'You', '[sent a sticker]', whatsapp.botNumbers());
@@ -141,10 +142,13 @@ async function deliver({ chatJid, msg, result, kind, mention }) {
 
 async function speak({ chatJid, msg, situation, withImages = false, search = false, mention }) {
   // Read it, then take a moment before typing, like a person picking up the phone.
-  await whatsapp.markRead(msg);
+  void whatsapp.markRead(msg);
+  // Someone asked: they see "typing..." while the model thinks. Uninvited
+  // turns may end in silence, so no typing indicator for those.
+  if (ASKED_KINDS.includes(situation.kind)) whatsapp.startTyping(chatJid);
   const images = withImages ? await whatsapp.extractImages(msg) : [];
   const thinking = think({ chatJid, situation, images, search });
-  await sleep(randomBetween(800, isGroupJid(chatJid) ? 4000 : 2500));
+  await sleep(noticeMs(isGroupJid(chatJid)));
   const result = await thinking;
 
   if (result.pass) {

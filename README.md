@@ -22,7 +22,7 @@ A WhatsApp group member who happens to be a bot. It roasts, flirts (18+ by defau
 - Lowercase by default, with capitals only for effect or where needed (course codes, acronyms)
 - Short texts (usually 2–12 words), sometimes split across 2–3 separate messages, never paragraphs in banter. Real explanations stay tight and get split up too.
 - Sometimes it only reacts with an emoji
-- Read ticks, then a pause, then a "typing…" time that matches the message length
+- Read ticks and "typing…" right away while it thinks. How long it then "types" is set by `REPLY_DELAYS`: `off` (sends the moment the model answers, ~1.5–5 s total), `fast` (default, short pause), or `natural` (realistic phone typing, slow)
 - Quote-replies sometimes in groups, rarely in DMs
 - No assistant phrases ("great question", "i hope this helps"), no em dashes, no bullet-point answers to banter
 
@@ -83,7 +83,7 @@ Admins: `!chaos 0-3`, `!spicymode on/off`, `!forget <n>`, `!intro`, `!off`, `!on
 ## Setup
 
 1. Use a **spare WhatsApp number**. Baileys is unofficial, so the number can get banned.
-2. `cp .env.example .env`, then fill in `GEMINI_API_KEY` (free at aistudio.google.com) and `ADMIN_NUMBERS`. The default model is `gemini-3.5-flash`, falling back to `gemini-3.5-flash-lite` when it's overloaded or rate-limited.
+2. `cp .env.example .env`, then fill in `GEMINI_API_KEY` (free at aistudio.google.com) and `ADMIN_NUMBERS`. The default model is `gemini-3.5-flash-lite` (~1.5 s per reply). `gemini-3.5-flash` is the backup: when one model is slow (over 5 s) or failing, the other is asked too and the first answer wins, and the slow one goes second for the next couple of minutes.
 3. `npm install && npm start`, then scan the QR in the terminal from the bot phone (Linked devices).
 4. Give the bot's WhatsApp account a normal name and profile picture; that does a lot for the "real person" effect.
 5. Add it to your group. Reply to one of Steeze Smartbot's messages with `!whois`, put the digits in `NEMESIS_NUMBERS`, and restart.
