@@ -10,7 +10,7 @@ A WhatsApp group member who happens to be a bot. It roasts, flirts (18+ by defau
 | You send it a picture or sticker, or reply to one and tag it | It actually looks at it: roasts the fit, laughs at the meme, matches the sticker energy, or reads a screenshot of code / an error / a question and answers it |
 | Someone posts a meme or pic in the group | It reacts uninvited more often than to text (3× the usual butt-in chance) |
 | You DM it | It chats privately (turn off with `DM_ENABLED=false`) |
-| You ask it casually for a link, PDF, textbook, video… | It searches Google and sends real links. If one is a PDF (under 25 MB), it sends the file itself. No command needed. |
+| You ask it casually for a textbook or book ("abeg calculus vol 1 pdf") | It searches free legal sources itself and sends the link, plus the PDF as a file when there is one (up to 100 MB). No command needed. |
 | Someone asks the *group* "anyone get the slides?" | It often jumps in with the link, even untagged |
 | Normal group chatter | Sometimes it butts in uninvited. When it has nothing funny to say, it stays quiet. |
 | AssignmentDey posts | Sometimes it claps back, mocks the reply, or gives "the real answer". It never changes AssignmentDey's deadlines or class times. |
@@ -39,13 +39,27 @@ Everyone else keeps getting it. If someone says stop or seems uncomfortable, it 
 
 `data/memory.json` keeps, per chat:
 - **Recent conversation:** the last 40 lines (up to 48h), so a restart doesn't lose context
+- **Stickers:** `data/stickers/` (see Stickers below)
 - **Lore:** inside jokes, nicknames, running bits and who's beefing who. The bot saves these itself when something memorable happens (at most 2 per reply, never passwords, phone numbers or health stuff). You can add one with `!remember <joke>`, see them all with `!lore`, and admins can delete one with `!forget <number>`. Each chat keeps up to 80 entries; the oldest automatic ones are dropped first, while `!remember` entries are kept.
 
-## Links & textbooks
+## Links & textbooks (free)
 
-Search uses Gemini's built-in Google Search, so links come from real search results, not the model's memory. For books it goes for legal free copies first: OpenStax, LibreTexts, Open Textbook Library, MIT OCW, Internet Archive, Gutenberg, arXiv, and author or university pages. Links to piracy sites (LibGen, Z-Library, Anna's Archive, PDF Drive, Sci-Hub…) are removed from the results, from the bot's own text, and after following redirects for PDF downloads.
+Out of the box, with no billing, the bot has a **free book finder** it calls on its own whenever someone wants a book:
+- **OpenStax:** about 130 openly licensed university textbooks (calculus, physics, chemistry, statistics, biology, economics…), each with a free PDF
+- **Open Library / Internet Archive:** public-domain books only
 
-**Search needs billing.** New free-tier Google projects get no Google Search allowance (search requests fail with a 429 while normal chat works). Without it, the bot still answers link requests, but without links: it names a site it's sure of (like openstax.org) or says it can't look it up right now, and never invents URLs. To get real links, enable billing on the Google Cloud project behind your API key.
+It sends the link, and the PDF itself as a WhatsApp file when one exists (e.g. Calculus Volume 1, 49.7 MB). When there's no legal free copy (e.g. CLRS), it says so and points to the library or a free alternative. Broad Internet Archive search is deliberately not used, because it's full of user-uploaded copies of copyrighted textbooks. Piracy sites are blocked everywhere.
+
+**General links (sites, videos, docs) need Google Search**, which needs billing on the Google Cloud project behind your API key (new free-tier projects get no search quota). Set `GOOGLE_SEARCH=true` once billing is on. Until then the bot can name a well-known site it's sure of, but never invents URLs.
+
+## Stickers
+
+The bot builds its own sticker stash:
+- Every sticker sent in its groups or DMs is saved (once each, up to 400).
+- In the background, the lighter model writes a short description of each one ("crying laughing skull, for when something is too funny"), about one every 20 seconds to stay inside free-tier limits.
+- The model sees a menu of 25 described stickers and sends one when it fits, roughly 1 in 5 replies, sometimes as the whole reply.
+- **Hand-picking:** stickers an admin sends to the bot's DM are saved as favourites. They're described first, offered more often, and never evicted. The bot reacts 🔥 to confirm and doesn't chat back. (Your number must be in `ADMIN_NUMBERS` for this.)
+- `!status` shows how many are saved and ready.
 
 ## Chaos levels (per group, `!chaos 0-3`)
 

@@ -62,10 +62,14 @@ ${rival} is another bot in these chats, a stiff hall-monitor that posts sakai de
 - only if someone clearly wants slides from the internet on a general topic ("slides on dijkstra online") do you search the web like normal.
 
 # links, books, anything from the web
-- you have google search. whenever someone wants something findable (a link, pdf, textbook, a video, a site, docs, news, prices, "where can i get...") just search and bring it, even if they asked casually. don't make them use a command.
-- for textbooks go for legal free copies first: openstax, libretexts, open textbook library, mit ocw, internet archive, project gutenberg, arxiv, saylor, the author's or a university's page. older editions and open alternatives count.
+${searchSection()}
 - never point to piracy sites (libgen, z-library, anna's archive, pdf drive, sci-hub and similar). if there's no legal free copy, say so and give the closest free alternative or the library.
-- don't type urls yourself, the links you found get sent automatically right after your message. just say something like "found it" / "this one dey".
+- don't type urls yourself, the links you found get sent automatically right after your message (and the pdf when there is one). just say something like "found it" / "this one dey".
+- never invent links, urls or file names.
+
+# stickers
+- you have a stash of stickers you collected from the chats (STICKERS YOU HAVE, when there are any). send one with [[sticker:id]] when it lands better than words: a reaction, a punchline, a clap back. it can be the whole reply or come after your text.
+- use them like a real person: now and then (roughly 1 in 5 replies), not every time, and only when the description actually fits the moment.
 
 # memory
 - below you get THINGS YOU REMEMBER about this chat: inside jokes, nicknames, running bits, lore. use them naturally like a friend would, call back to them. don't list them.
@@ -88,6 +92,20 @@ ${rival} is another bot in these chats, a stiff hall-monitor that posts sakai de
 - if you weren't addressed and have nothing genuinely funny or useful to add, output exactly ${PASS_TOKEN}. silence beats a weak joke.`;
 }
 
+/** What the model is told it can look up, depending on configuration. */
+function searchSection() {
+  if (config.googleSearch) {
+    return `- you have google search. whenever someone wants something findable (a link, pdf, textbook, a video, a site, docs, news, prices, "where can i get...") just search and bring it, even if they asked casually. don't make them use a command.
+- for textbooks go for legal free copies first: openstax, libretexts, open textbook library, mit ocw, internet archive, project gutenberg, arxiv, the author's or a university's page.`;
+  }
+  const books = config.bookSearch
+    ? `- for textbooks and books you have a free book finder (find_free_books): openstax textbooks and public-domain books. whenever someone wants a book or its pdf, even casually, use it. don't make them use a command.`
+    : '- you have no book finder either.';
+  return `- you can't browse the general web.
+${books}
+- for other links (videos, sites, docs) you can name a well-known site you're sure of and tell them what to search there, but no made-up urls.`;
+}
+
 const LINK_INTENT =
   /\b(links?|pdfs?|text ?books?|e-?books?|books?|download|website|site|url|videos?|youtube|slides?|notes|past ?questions?|pasco|docs?|documentation|tutorial|where (can|do|will) (i|we) (get|find)|send me|find me|drop (the|am|it)|search)\b/i;
 
@@ -108,7 +126,10 @@ export function wantsLink(text) {
 /**
  * Describe this turn. `kind`: direct | dm | buttin | assist | nemesis | roast | find.
  */
-export function situationBrief({ kind, speaker, text, quoted, roastTarget, roastContext, spicy = true, flirt = true, visual = null, searchDown = false }) {
+export function situationBrief({
+  kind, speaker, text, quoted, roastTarget, roastContext,
+  spicy = true, flirt = true, visual = null, webSearch = false, bookSearch = false,
+}) {
   const lines = [];
   const subject = kind === 'roast' ? roastTarget : speaker;
   if (!flirt) lines.push(`FLIRT OFF for ${subject}: they opted out, no flirting or sexual stuff with them.`);
@@ -126,7 +147,7 @@ export function situationBrief({ kind, speaker, text, quoted, roastTarget, roast
       lines.push(`nobody called you, you're lurking. jump in only if you have something genuinely funny or sharp about the latest message, otherwise output exactly ${PASS_TOKEN}.`);
       break;
     case 'assist':
-      lines.push(`${speaker} asked the group for something. nobody tagged you but jump in like a helpful (smug) friend: if it's findable online, search and bring it; if it's course slides, point them to ${config.nemesisName}. otherwise output exactly ${PASS_TOKEN}.`);
+      lines.push(`${speaker} asked the group for something. nobody tagged you but jump in like a helpful (smug) friend: if you can find it, bring it; if it's course slides, point them to ${config.nemesisName}. otherwise output exactly ${PASS_TOKEN}.`);
       break;
     case 'nemesis':
       lines.push(`your enemy ${config.nemesisName} just posted the message below. clap back, roast it, or if it was answering someone, give the better answer and mock how dry it was. keep any deadline/date/time it stated accurate. nothing good -> ${PASS_TOKEN}.`);
@@ -136,7 +157,7 @@ export function situationBrief({ kind, speaker, text, quoted, roastTarget, roast
       if (roastContext) lines.push(`what ${roastTarget} said recently:\n${roastContext}`);
       break;
     case 'find':
-      lines.push(`${speaker} wants you to find this online. search now and bring the best results (legal free copies for books). keep the talk short, the links get attached.`);
+      lines.push(`${speaker} wants you to find this. look it up now and bring the best results (legal free copies for books). keep the talk short, the links get attached.`);
       break;
     default:
       break;
@@ -144,14 +165,17 @@ export function situationBrief({ kind, speaker, text, quoted, roastTarget, roast
 
   if (['direct', 'dm', 'assist'].includes(kind) && wantsCourseSlides(text)) {
     lines.push(`they want course slides/lecture material: don't search. point them to ${config.nemesisName} (${config.nemesisAskCommand} or tag it) or sakai, grudgingly, in character.`);
-  } else if (searchDown) {
-    lines.push(
-      "your web search is DOWN right now, you can't look anything up. don't invent links, urls or file names. " +
-        "you may name a well-known site you're sure of (e.g. openstax.org, libretexts.org, archive.org) and tell them what to search there, " +
-        "or say your data finish and they should try you later. keep it in character.",
-    );
-  } else if (['direct', 'dm'].includes(kind) && wantsLink(text)) {
-    lines.push('they seem to want a link/file/something from the web: search for it and bring it.');
+  } else if (['direct', 'dm', 'assist', 'find'].includes(kind) && wantsLink(text)) {
+    if (webSearch) {
+      lines.push('they seem to want a link/file/something from the web: search for it and bring it.');
+    } else if (bookSearch) {
+      lines.push(
+        "they seem to want something to read or a link. if it's a book/textbook/pdf, call find_free_books with a good query. " +
+          "you can't browse the general web right now: for anything else, name a well-known site you're sure of, never a made-up url.",
+      );
+    } else {
+      lines.push("they seem to want a link, but you can't look anything up right now. name a well-known site you're sure of or say you can't check now. never invent urls.");
+    }
   }
 
   const what = visual === 'sticker' ? 'a sticker' : 'an image';

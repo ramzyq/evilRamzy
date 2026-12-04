@@ -1,18 +1,26 @@
 /**
- * The LLM side: builds the prompt from saved memory, calls Gemini (with
- * Google Search when allowed), and turns the raw output into what a person
- * would send: text bubbles, an optional reaction, and memory notes.
+ * The LLM side: builds the prompt from saved memory, calls Gemini, runs its
+ * tools, and turns the raw output into what a person would send: text
+ * bubbles, a reaction, a sticker, links, and memory notes.
+ *
+ * Finding things:
+ *   - GOOGLE_SEARCH=true: Gemini's built-in Google Search (needs billing).
+ *   - BOOK_SEARCH (default on): a free find_free_books tool backed by
+ *     OpenStax + Open Library, used whenever Google Search isn't available.
  */
+import { findFreeBooks } from './books.js';
 import { config } from './config.js';
 import { logger } from './logger.js';
 import { addLore, loreFor, nameFor, recentLinesBy, remember, transcriptLines } from './memory.js';
 import { BUBBLE_SPLIT, PASS_TOKEN, situationBrief, systemPrompt } from './persona.js';
+import { stickerMenu } from './stickers.js';
 import { store } from './store.js';
 import { truncate } from './util.js';
 
 export { nameFor, recentLinesBy, remember };
 
 const API_ROOT = 'https://generativelanguage.googleapis.com/v1beta/models';
+const MAX_TOOL_ROUNDS = 2;
 
 function contextBlock(chatJid) {
   const out = [];
@@ -22,6 +30,10 @@ function contextBlock(chatJid) {
       ? `THINGS YOU REMEMBER about this chat:\n${lore.map((l) => `- ${l}`).join('\n')}`
       : 'THINGS YOU REMEMBER about this chat: nothing yet.',
   );
+  const menu = stickerMenu();
+  if (menu.length) {
+    out.push(`STICKERS YOU HAVE (send with [[sticker:id]]):\n${menu.map((s) => `${s.id}: ${s.desc}`).join('\n')}`);
+  }
   const lines = transcriptLines(chatJid);
   out.push(
     lines.length
@@ -47,7 +59,7 @@ function safetySettings(spicy) {
 
 // --- Links --------------------------------------------------------------------
 
-// Links from these hosts are never sent, whatever the search returns.
+// Links from these hosts are never sent, whatever a search returns.
 const BLOCKED_HOSTS = [
   'libgen', 'library.lol', 'z-lib', 'zlib', 'zlibrary', 'singlelogin', '1lib', 'b-ok', 'booksc',
   'annas-archive', 'pdfdrive', 'sci-hub', 'scihub', 'epdf.pub', 'dokumen.pub', 'ebin.pub',
@@ -74,7 +86,7 @@ async function resolveLink(uri) {
   }
 }
 
-/** Real, filtered, de-duplicated source links from a grounded answer. */
+/** Real, filtered, de-duplicated source links from a Google-grounded answer. */
 export async function linksFrom(candidate, max = 3) {
   const chunks = candidate?.groundingMetadata?.groundingChunks ?? [];
   const seen = new Set();
@@ -88,6 +100,32 @@ export async function linksFrom(candidate, max = 3) {
     if (out.length >= max) break;
   }
   return out;
+}
+
+// --- Tools ----------------------------------------------------------------------
+
+const BOOK_TOOL = {
+  name: 'find_free_books',
+  description:
+    'Search legal free textbooks and books: OpenStax (modern university textbooks with free PDFs) and public-domain ' +
+    'books on Open Library / Internet Archive. Use whenever someone wants a textbook, book or its PDF. ' +
+    'Returns numbered results; recommend the right ones with [[link:N]].',
+  parameters: {
+    type: 'object',
+    properties: {
+      query: { type: 'string', description: 'Book title and/or subject and author, e.g. "calculus volume 1" or "calculus made easy thompson".' },
+    },
+    required: ['query'],
+  },
+};
+
+const googleSearchUsable = (situation) => config.googleSearch && !situation.searchDown;
+
+function toolsFor(search, situation) {
+  if (!search) return undefined;
+  if (googleSearchUsable(situation)) return [{ google_search: {} }];
+  if (config.bookSearch) return [{ functionDeclarations: [BOOK_TOOL] }];
+  return undefined;
 }
 
 // --- Request ------------------------------------------------------------------
@@ -112,7 +150,6 @@ function thinkingConfigFor(model) {
   }
 }
 
-/** Step to the next thinking mode for a model; false if none left. */
 function downgradeThinking(model) {
   const next = (thinkingMode.get(model) ?? 0) + 1;
   if (next >= THINKING_MODES.length) return false;
@@ -120,28 +157,39 @@ function downgradeThinking(model) {
   return true;
 }
 
-export function buildRequest({ chatJid, situation, images = [], search = false, model = config.gemini.model }) {
-  const parts = [{ text: `${contextBlock(chatJid)}\n\n${situationBrief(situation)}` }];
-  for (const img of images) {
-    parts.push({ inlineData: { mimeType: img.mimeType || 'image/jpeg', data: img.base64 } });
-  }
+function generationConfigFor(model) {
   const generationConfig = {
     temperature: config.gemini.temperature,
     maxOutputTokens: config.gemini.maxOutputTokens,
   };
-  // Thinking adds seconds of latency and tokens a one-liner doesn't need.
   const thinkingConfig = thinkingConfigFor(model);
   if (thinkingConfig) generationConfig.thinkingConfig = thinkingConfig;
+  return generationConfig;
+}
 
+/**
+ * Build a chat request. `extraContents` carries an in-progress tool exchange
+ * (the model's function call and our function response).
+ */
+export function buildRequest({ chatJid, situation, images = [], search = false, model = config.gemini.model, extraContents = [] }) {
+  const tools = toolsFor(search, situation);
+  const brief = situationBrief({
+    ...situation,
+    webSearch: Boolean(search && googleSearchUsable(situation)),
+    bookSearch: Boolean(search && !googleSearchUsable(situation) && config.bookSearch),
+  });
+  const parts = [{ text: `${contextBlock(chatJid)}\n\n${brief}` }];
+  for (const img of images) {
+    parts.push({ inlineData: { mimeType: img.mimeType || 'image/jpeg', data: img.base64 } });
+  }
   const spicy = situation.spicy !== false && situation.flirt !== false;
   const body = {
     systemInstruction: { parts: [{ text: systemPrompt() }] },
-    contents: [{ role: 'user', parts }],
-    generationConfig,
+    contents: [{ role: 'user', parts }, ...extraContents],
+    generationConfig: generationConfigFor(model),
     safetySettings: safetySettings(spicy),
   };
-  // The model decides on its own whether the turn actually needs a search.
-  if (search && config.searchEnabled) body.tools = [{ google_search: {} }];
+  if (tools) body.tools = tools;
   return body;
 }
 
@@ -156,16 +204,17 @@ export function humanize(text) {
   out = out.replace(/\*\*(.+?)\*\*/g, '*$1*'); // markdown bold -> whatsapp bold
   out = out.replace(/\s*—\s*/g, ', ').replace(/\s*–\s*/g, ' - '); // em/en dashes are an AI tell
   out = out.replace(/https?:\/\/[^\s)>\]]+/gi, (url) => (isBlockedUrl(url) ? '[link removed]' : url));
+  out = out.replace(/[ \t]{2,}/g, ' ').replace(/ +([?!.,])/g, '$1'); // gaps left by removed tags
   return out.trim();
 }
 
 /**
  * Split raw model output into what gets sent.
- * Returns { pass, bubbles: string[], react: string|null, memos: string[] }.
+ * Returns { pass, bubbles, react, sticker, linkRefs, memos }.
  */
 export function parseOutput(raw) {
   let text = String(raw ?? '');
-  if (text.includes(PASS_TOKEN)) return { pass: true, bubbles: [], react: null, memos: [] };
+  if (text.includes(PASS_TOKEN)) return { pass: true, bubbles: [], react: null, sticker: null, linkRefs: [], memos: [] };
 
   const memos = [];
   text = text.replace(/\[\[\s*remember\s*:\s*([^\]]+?)\s*\]\]/gi, (_, note) => {
@@ -176,6 +225,18 @@ export function parseOutput(raw) {
   let react = null;
   text = text.replace(/\[\[\s*react\s*:\s*([^\]]+?)\s*\]\]/gi, (_, emoji) => {
     react ??= [...emoji.trim()].slice(0, 2).join('');
+    return '';
+  });
+
+  let sticker = null;
+  text = text.replace(/\[\[\s*sticker\s*:\s*(s\d+)\s*\]\]/gi, (_, id) => {
+    sticker ??= id.toLowerCase();
+    return '';
+  });
+
+  const linkRefs = [];
+  text = text.replace(/\[\[\s*link\s*:\s*(\d+)\s*\]\]/gi, (_, n) => {
+    linkRefs.push(Number(n));
     return '';
   });
 
@@ -194,27 +255,34 @@ export function parseOutput(raw) {
       return truncate(b, room);
     });
 
-  return { pass: false, bubbles, react, memos: memos.slice(0, 2) };
+  return { pass: false, bubbles, react, sticker, linkRefs, memos: memos.slice(0, 2) };
 }
 
+/** Pick the book results to attach: the ones the model cited, else the top two. */
+export function chooseBookLinks(results, linkRefs) {
+  const cited = linkRefs.map((n) => results[n - 1]).filter(Boolean);
+  const chosen = cited.length ? cited : results.slice(0, 2);
+  return [...new Set(chosen)]
+    .filter((b) => !isBlockedUrl(b.url))
+    .slice(0, 3)
+    .map((b) => ({ url: b.url, title: b.title, pdf: b.pdf && !isBlockedUrl(b.pdf) ? b.pdf : null }));
+}
+
+// --- Calling Gemini -------------------------------------------------------------
+
 /**
- * Ask the model. Resolves to one of:
- *   { ok: true, bubbles, react, links } | { pass: true } | { ok: false, reason }
- * Memory notes are saved here, so callers never see them.
+ * One generateContent call. `makeBody(model)` builds the request. Returns
+ * { data } or { error: { status, message, retryable } }. A 400 caused by the
+ * thinking setting is retried here with the next mode.
  */
-/**
- * One generateContent call against `model`. Returns { data } on success or
- * { error: { status, message, retryable } }. A 400 caused by the thinking
- * setting is retried here with the next mode.
- */
-async function callModel(model, request) {
+async function callModel(model, makeBody) {
   for (;;) {
     let resp;
     try {
       resp = await fetch(`${API_ROOT}/${encodeURIComponent(model)}:generateContent`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-goog-api-key': config.gemini.apiKey },
-        body: JSON.stringify(buildRequest({ ...request, model })),
+        body: JSON.stringify(makeBody(model)),
         signal: AbortSignal.timeout(config.gemini.timeoutMs),
       });
     } catch (err) {
@@ -236,6 +304,25 @@ async function callModel(model, request) {
   }
 }
 
+const modelChain = () =>
+  [config.gemini.model, config.gemini.fallbackModel].filter((m, i, all) => m && all.indexOf(m) === i);
+
+/** Try the main model, then the fallback on retryable errors. */
+async function callWithFallback(makeBody) {
+  let lastError = null;
+  for (const model of modelChain()) {
+    const result = await callModel(model, makeBody);
+    if (result.data) {
+      if (model !== config.gemini.model) logger.info({ model }, 'answered by fallback model');
+      return { data: result.data };
+    }
+    lastError = result.error;
+    logger.error({ model, status: lastError.status, err: lastError.message }, 'gemini request failed');
+    if (!lastError.retryable) break;
+  }
+  return { error: lastError };
+}
+
 function reasonFor(status) {
   if (status === 429) return 'quota';
   if (status === 'timeout') return 'timeout';
@@ -243,61 +330,123 @@ function reasonFor(status) {
   return 'api';
 }
 
+/** Run the function calls in a model turn. Returns [functionResponse parts, book results]. */
+async function runTools(calls) {
+  const parts = [];
+  const books = [];
+  for (const call of calls) {
+    let response;
+    if (call.name === BOOK_TOOL.name) {
+      const query = String(call.args?.query ?? '').slice(0, 200);
+      const found = query ? await findFreeBooks(query) : [];
+      logger.info({ query, results: found.length }, 'book search');
+      const offset = books.length;
+      books.push(...found);
+      response = {
+        results: found.map((b, i) => ({ n: offset + i + 1, title: b.title, source: b.source, has_pdf: Boolean(b.pdf) })),
+        note: found.length
+          ? 'cite the ones you recommend with [[link:n]]; the links (and the pdf when there is one) are sent for you.'
+          : 'nothing legal and free found. say so, suggest the library or a free alternative textbook on the subject.',
+      };
+    } else {
+      response = { error: `unknown tool ${call.name}` };
+    }
+    parts.push({ functionResponse: { name: call.name, ...(call.id ? { id: call.id } : {}), response } });
+  }
+  return [parts, books];
+}
+
+/**
+ * Ask the model. Resolves to one of:
+ *   { ok: true, bubbles, react, sticker, links } | { pass: true } | { ok: false, reason }
+ * Memory notes are saved here, so callers never see them.
+ */
 export async function think({ chatJid, situation, images = [], search = false }) {
   if (!config.gemini.apiKey) return { ok: false, reason: 'no_key' };
   if (store.capReached()) return { ok: false, reason: 'cap' };
 
-  const request = { chatJid, situation, images, search };
-  const models = [config.gemini.model, config.gemini.fallbackModel].filter((m, i, all) => m && all.indexOf(m) === i);
+  let sit = situation;
+  const extraContents = [];
+  const bookResults = [];
+  let data;
 
-  async function attempt(req) {
-    let lastError = null;
-    for (const model of models) {
-      const result = await callModel(model, req);
-      if (result.data) {
-        if (model !== config.gemini.model) logger.info({ model }, 'answered by fallback model');
-        return { data: result.data };
-      }
-      lastError = result.error;
-      logger.error({ model, status: lastError.status, err: lastError.message }, 'gemini request failed');
-      if (!lastError.retryable) break;
+  for (let round = 0; ; round += 1) {
+    const allowTools = round < MAX_TOOL_ROUNDS;
+    let result = await callWithFallback((model) =>
+      buildRequest({ chatJid, situation: sit, images, search: search && allowTools, model, extraContents }),
+    );
+
+    // Google Search has its own quota (none on new free-tier projects). Fall
+    // back to the free book tool instead of going silent.
+    if (!result.data && search && googleSearchUsable(sit) && result.error?.status === 429) {
+      logger.warn('google search quota exhausted or unavailable, using free book search instead');
+      sit = { ...sit, searchDown: true };
+      result = await callWithFallback((model) =>
+        buildRequest({ chatJid, situation: sit, images, search: search && allowTools, model, extraContents }),
+      );
     }
-    return { error: lastError };
-  }
-
-  let { data, error } = await attempt(request);
-
-  // Search has its own quota (none at all on some free-tier projects). Rather
-  // than going silent, answer without it and say so - never with made-up links.
-  if (!data && search && error?.status === 429) {
-    logger.warn('search quota exhausted or unavailable, answering without search');
-    ({ data, error } = await attempt({ ...request, search: false, situation: { ...situation, searchDown: true } }));
-  }
-  if (!data) return { ok: false, reason: reasonFor(error?.status) };
-
-  try {
+    if (!result.data) return { ok: false, reason: reasonFor(result.error?.status) };
+    data = result.data;
     store.recordTokens(data.usageMetadata?.totalTokenCount ?? 0);
 
-    const candidate = data.candidates?.[0];
-    if (data.promptFeedback?.blockReason || candidate?.finishReason === 'SAFETY') {
-      return { ok: false, reason: 'blocked' };
-    }
-    const raw = (candidate?.content?.parts ?? []).map((p) => p.text ?? '').join('').trim();
-    if (!raw) return { ok: false, reason: 'empty' };
+    const content = data.candidates?.[0]?.content;
+    const calls = (content?.parts ?? []).filter((p) => p.functionCall).map((p) => p.functionCall);
+    if (!calls.length || !allowTools) break;
 
-    const out = parseOutput(raw);
-    for (const memo of out.memos) {
-      if (addLore(chatJid, memo)) logger.info({ chatJid }, 'remembered something new');
-    }
-    if (out.pass) return { pass: true };
-
-    const links = await linksFrom(candidate);
-    if (links.length) logger.info({ links: links.length }, 'answer grounded with web results');
-    if (!out.bubbles.length && !out.react && !links.length) return { ok: false, reason: 'empty' };
-    return { ok: true, bubbles: out.bubbles, react: out.react, links };
-  } catch (err) {
-    const reason = err.name === 'TimeoutError' || err.name === 'AbortError' ? 'timeout' : 'network';
-    logger.error({ err: err.message, reason }, 'gemini call errored');
-    return { ok: false, reason };
+    // Echo the model's turn back unchanged (it may carry thought signatures),
+    // then answer its calls.
+    const [responseParts, books] = await runTools(calls);
+    bookResults.push(...books);
+    extraContents.push(content, { role: 'user', parts: responseParts });
   }
+
+  const candidate = data.candidates?.[0];
+  if (data.promptFeedback?.blockReason || candidate?.finishReason === 'SAFETY') {
+    return { ok: false, reason: 'blocked' };
+  }
+  const raw = (candidate?.content?.parts ?? []).map((p) => p.text ?? '').join('').trim();
+  if (!raw) return { ok: false, reason: 'empty' };
+
+  const out = parseOutput(raw);
+  for (const memo of out.memos) {
+    if (addLore(chatJid, memo)) logger.info({ chatJid }, 'remembered something new');
+  }
+  if (out.pass) return { pass: true };
+
+  const links = bookResults.length ? chooseBookLinks(bookResults, out.linkRefs) : await linksFrom(candidate);
+  if (links.length) logger.info({ links: links.length }, 'answer comes with links');
+  if (!out.bubbles.length && !out.react && !out.sticker && !links.length) return { ok: false, reason: 'empty' };
+  return { ok: true, bubbles: out.bubbles, react: out.react, sticker: out.sticker, links };
+}
+
+// --- Stickers -------------------------------------------------------------------
+
+const STICKER_PROMPT =
+  'this is a whatsapp sticker. describe it in at most 12 words for a ghanaian group chat: what it shows plus the ' +
+  'vibe and when someone would send it (e.g. "crying-laughing skeleton, for when something is too funny"). ' +
+  'lowercase, no quotes. if it has text, include the text.';
+
+/**
+ * Describe a sticker for the stash. Uses the fallback (lighter) model first
+ * to save the main model's quota. Returns text or null.
+ */
+export async function describeSticker(buffer, animated = false) {
+  if (!config.gemini.apiKey) return null;
+  const makeBody = (model) => ({
+    contents: [{ role: 'user', parts: [{ text: STICKER_PROMPT }, { inlineData: { mimeType: 'image/webp', data: buffer.toString('base64') } }] }],
+    generationConfig: { ...generationConfigFor(model), temperature: 0.3, maxOutputTokens: 60 },
+  });
+  const models = [config.gemini.fallbackModel, config.gemini.model].filter((m, i, all) => m && all.indexOf(m) === i);
+  for (const model of models) {
+    const { data, error } = await callModel(model, makeBody);
+    if (data) {
+      store.recordTokens(data.usageMetadata?.totalTokenCount ?? 0);
+      const text = (data.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? '').join('').trim();
+      const clean = text.replace(/^["'\s]+|["'\s.]+$/g, '').toLowerCase();
+      return clean ? truncate(clean, 120) : null;
+    }
+    logger.warn({ model, status: error?.status, animated }, 'sticker describe failed');
+    if (!error?.retryable) return null;
+  }
+  return null;
 }

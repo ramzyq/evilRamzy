@@ -8,6 +8,7 @@
 import { config } from './config.js';
 import { addLore, forgetLore, loreFor } from './memory.js';
 import { CHAOS } from './policy.js';
+import { stickerCounts } from './stickers.js';
 import { store } from './store.js';
 import { isGroupJid, jidDigits, mentionedJids, quotedInfoOf } from './util.js';
 
@@ -194,6 +195,8 @@ export function handle({ msg, chatJid, text, isAdmin, senderIds }) {
         inGroup
           ? `this group: ${store.groupEnabled(chatJid) ? 'on' : 'off'}, chaos ${store.chaos(chatJid)}, 18+ ${store.groupSpicy(chatJid) ? 'on' : 'off'}, ${loreFor(chatJid).length} memories`
           : '',
+        `stickers: ${stickerCounts().described} ready / ${stickerCounts().total} saved`,
+        `link finding: ${config.googleSearch ? 'google search' : config.bookSearch ? 'free book search only' : 'off'}`,
         `nemesis ids configured: ${config.nemesisNumbers.length}`,
       ]
         .filter(Boolean)

@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const dataDir = path.join(os.tmpdir(), `evilramzy-test-${process.pid}`);
+process.env.DOTENV_CONFIG_PATH = path.join(dataDir, 'no-such.env'); // never load the real .env
 process.env.DATA_DIR = dataDir;
 process.env.BOT_NAME = 'evilRamzy';
 delete process.env.BOT_ALIASES; // use the default
@@ -21,6 +22,10 @@ const { store } = await import('../src/store.js');
 const { looksLikePdf, fileNameFor } = await import('../src/files.js');
 const { callsBotByName, senderIdentifiers, messageText, quotedInfoOf, visualKind, hasImage } = await import('../src/util.js');
 const commands = await import('../src/commands.js');
+const { config } = await import('../src/config.js');
+const books = await import('../src/books.js');
+const stickers = await import('../src/stickers.js');
+const { chooseBookLinks } = await import('../src/brain.js');
 
 const sexualThreshold = (body) =>
   body.safetySettings.find((s) => s.category === 'HARM_CATEGORY_SEXUALLY_EXPLICIT').threshold;
@@ -148,11 +153,21 @@ test('memory: transcript + lore persist and feed the prompt', () => {
   assert.deepEqual(memory.loreFor('chat1'), []);
 });
 
-test('search tool attaches only when asked; piracy filtered from results', async () => {
+test('tools: free book finder by default, google search only when enabled; piracy filtered', async () => {
   const plain = buildRequest({ chatJid: 'c3', situation: { kind: 'buttin', speaker: 'A', text: 'x' } });
   assert.equal(plain.tools, undefined);
-  const withSearch = buildRequest({ chatJid: 'c3', situation: { kind: 'dm', speaker: 'A', text: 'x' }, search: true });
-  assert.deepEqual(withSearch.tools, [{ google_search: {} }]);
+  const free = buildRequest({ chatJid: 'c3', situation: { kind: 'dm', speaker: 'A', text: 'x' }, search: true });
+  assert.equal(free.tools[0].functionDeclarations[0].name, 'find_free_books');
+
+  config.googleSearch = true;
+  try {
+    const google = buildRequest({ chatJid: 'c3', situation: { kind: 'dm', speaker: 'A', text: 'x' }, search: true });
+    assert.deepEqual(google.tools, [{ google_search: {} }]);
+    const down = buildRequest({ chatJid: 'c3', situation: { kind: 'dm', speaker: 'A', text: 'x', searchDown: true }, search: true });
+    assert.equal(down.tools[0].functionDeclarations[0].name, 'find_free_books');
+  } finally {
+    config.googleSearch = false;
+  }
 
   assert.ok(isBlockedUrl('https://libgen.is/book/123'));
   assert.ok(!isBlockedUrl('https://openstax.org/details/books/calculus-volume-1'));
@@ -275,8 +290,8 @@ test('course slides go to AssignmentDey, not a web search', () => {
   assert.match(t, /course slides\/lecture material: don't search\. point them to AssignmentDey \(\/ask or tag it\)/);
   assert.ok(!t.includes('search for it and bring it'));
 
-  const book = buildRequest({ chatJid: 'c5', situation: { kind: 'direct', speaker: 'Kwame', text: 'ramzy send me the CLRS pdf' } });
-  assert.match(book.contents[0].parts[0].text, /search for it and bring it/);
+  const book = buildRequest({ chatJid: 'c5', situation: { kind: 'direct', speaker: 'Kwame', text: 'ramzy send me the CLRS pdf' }, search: true });
+  assert.match(book.contents[0].parts[0].text, /call find_free_books/);
   assert.match(systemPrompt(), /# course slides -> AssignmentDey's job/);
 });
 
@@ -340,17 +355,128 @@ test('overloaded or rate-limited main model falls back to the second model', asy
   assert.deepEqual(badRequest.result, { ok: false, reason: 'api' });
 });
 
-test('when search quota is gone it still answers, without search and without made-up links', async () => {
-  const situation = { kind: 'dm', speaker: 'Ama', text: 'send me the openstax calculus pdf' };
-  const quota = { status: 429, body: { error: { message: 'You exceeded your current quota' } } };
-  const { result, calls } = await withFakeFetch(
-    [quota, quota, okReply("my search dey off now, check openstax.org yourself")],
-    () => think({ chatJid: 'c8', situation, search: true }),
+test('google search out of quota -> falls back to the free book finder', async () => {
+  config.googleSearch = true;
+  try {
+    const situation = { kind: 'dm', speaker: 'Ama', text: 'send me the openstax calculus pdf' };
+    const quota = { status: 429, body: { error: { message: 'You exceeded your current quota' } } };
+    const { result, calls } = await withFakeFetch(
+      [quota, quota, okReply('no wahala, check this')],
+      () => think({ chatJid: 'c8', situation, search: true }),
+    );
+    assert.equal(result.ok, true);
+    assert.equal(calls.length, 3);
+    assert.deepEqual(calls[0].body.tools, [{ google_search: {} }]);
+    assert.equal(calls[2].body.tools[0].functionDeclarations[0].name, 'find_free_books');
+    assert.match(calls[2].body.contents[0].parts[0].text, /call find_free_books/);
+  } finally {
+    config.googleSearch = false;
+  }
+});
+
+/** Fake fetch that answers by URL: Gemini calls get scripted replies in order, anything else goes to `other`. */
+async function withRoutedFetch(geminiReplies, other, fn) {
+  const real = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes('generativelanguage.googleapis.com')) {
+      calls.push({ url: u, body: JSON.parse(init.body) });
+      const next = geminiReplies.shift();
+      return new Response(JSON.stringify(next.body), { status: next.status });
+    }
+    return other(u);
+  };
+  try {
+    return { result: await fn(), calls };
+  } finally {
+    globalThis.fetch = real;
+  }
+}
+
+test('book matching needs the subject word and the right volume', () => {
+  assert.ok(books.matchScore('calculus volume 1', 'Calculus Volume 1') >= 0.5);
+  assert.equal(books.matchScore('calculus volume 1', 'Calculus Volume 2'), 0);
+  assert.equal(books.matchScore('calculus volume 1', 'Principles of Accounting, Volume 1'), 0);
+  assert.equal(books.matchScore('introduction to statistics', 'Introduction to Anthropology'), 0);
+  assert.ok(books.matchScore('introduction to statistics', 'Introductory Statistics 2e') >= 0.5);
+});
+
+test('book tool: model asks, bot searches, links + pdf come back', async () => {
+  books._setOpenstaxCatalog([
+    { title: 'Calculus Volume 1', url: 'https://openstax.org/details/books/calculus-volume-1', pdf: 'https://assets.openstax.org/calc1.pdf' },
+    { title: 'Calculus Volume 2', url: 'https://openstax.org/details/books/calculus-volume-2', pdf: 'https://assets.openstax.org/calc2.pdf' },
+  ]);
+  const functionCall = {
+    status: 200,
+    body: {
+      candidates: [{ content: { role: 'model', parts: [{ functionCall: { name: 'find_free_books', args: { query: 'calculus volume 1' } }, thoughtSignature: 'sig' }] } }],
+      usageMetadata: { totalTokenCount: 5 },
+    },
+  };
+  const openLibraryEmpty = () => new Response(JSON.stringify({ docs: [] }), { status: 200 });
+  const { result, calls } = await withRoutedFetch(
+    [functionCall, okReply('found am 😌 [[link:1]]')],
+    openLibraryEmpty,
+    () => think({ chatJid: 'c9', situation: { kind: 'dm', speaker: 'Ama', text: 'abeg calculus vol 1 pdf' }, search: true }),
   );
-  assert.equal(result.ok, true);
-  assert.equal(calls.length, 3);
-  assert.deepEqual(calls[0].body.tools, [{ google_search: {} }]);
-  assert.equal(calls[2].body.tools, undefined);
-  assert.match(calls[2].body.contents[0].parts[0].text, /web search is DOWN/);
-  assert.ok(!/web search is DOWN/.test(calls[0].body.contents[0].parts[0].text));
+  assert.deepEqual(result.bubbles, ['found am 😌']);
+  assert.deepEqual(result.links, [
+    { url: 'https://openstax.org/details/books/calculus-volume-1', title: 'Calculus Volume 1', pdf: 'https://assets.openstax.org/calc1.pdf' },
+  ]);
+  // Second call echoes the model's call (with its signature) and our results.
+  const second = calls[1].body.contents;
+  assert.equal(second[1].parts[0].thoughtSignature, 'sig');
+  assert.equal(second[2].parts[0].functionResponse.name, 'find_free_books');
+  assert.equal(second[2].parts[0].functionResponse.response.results[0].title, 'Calculus Volume 1');
+});
+
+test('chooseBookLinks: cited results first, else top two; blocked hosts dropped', () => {
+  const r = [
+    { title: 'A', url: 'https://openstax.org/a', pdf: null },
+    { title: 'B', url: 'https://archive.org/b', pdf: 'https://archive.org/download/b/b.pdf' },
+    { title: 'C', url: 'https://libgen.is/c', pdf: null },
+  ];
+  assert.deepEqual(chooseBookLinks(r, [2]).map((l) => l.title), ['B']);
+  assert.deepEqual(chooseBookLinks(r, []).map((l) => l.title), ['A', 'B']);
+  assert.deepEqual(chooseBookLinks(r, [3]), []); // the only cited one is a piracy host: send nothing
+});
+
+test('output parsing picks up sticker and link tags', () => {
+  const out = parseOutput('lmaooo [[sticker:s12]] [[link:2]]');
+  assert.deepEqual(out.bubbles, ['lmaooo']);
+  assert.equal(out.sticker, 's12');
+  assert.deepEqual(out.linkRefs, [2]);
+  const only = parseOutput('[[sticker:s3]]');
+  assert.deepEqual(only.bubbles, []);
+  assert.equal(only.sticker, 's3');
+});
+
+test('sticker stash: dedupe, admin priority, only described stickers offered', async () => {
+  stickers._reset();
+  const webp = Buffer.from('RIFF....WEBPVP8 fake');
+  const a = stickers.addSticker({ sha: 'aaa', buffer: webp });
+  const again = stickers.addSticker({ sha: 'aaa', buffer: webp, fromAdmin: true });
+  assert.equal(a.id, again.id);
+  assert.equal(again.fromAdmin, true); // admin vouching upgrades it
+  stickers.addSticker({ sha: 'bbb', buffer: webp });
+  assert.deepEqual(stickers.stickerMenu(), []); // nothing described yet
+  assert.equal(stickers.stickerFile(a.id), null);
+
+  // Admin's sticker is described first, even though the other is queued too.
+  const first = await stickers.describeNext(async () => 'crying laughing skull, for when something is too funny');
+  assert.equal(first.id, a.id);
+  assert.deepEqual(stickers.stickerMenu(), [{ id: a.id, desc: 'crying laughing skull, for when something is too funny' }]);
+  assert.ok(stickers.stickerFile(a.id).buffer.equals(webp));
+
+  // A sticker the model can't read is dropped after two failures.
+  await stickers.describeNext(async () => null);
+  await stickers.describeNext(async () => null);
+  assert.deepEqual(stickers.stickerCounts(), { total: 1, described: 1 });
+  assert.equal(await stickers.describeNext(async () => 'x'), null); // queue empty
+});
+
+test('no double spaces left behind by removed tags', () => {
+  assert.deepEqual(parseOutput('you dey panic already? [[react:😂]] dey here').bubbles, ['you dey panic already? dey here']);
+  assert.deepEqual(parseOutput('found am [[link:1]] !').bubbles, ['found am!']);
 });

@@ -78,9 +78,13 @@ export const config = {
     timeoutMs: 45_000,
   },
 
-  // Google Search grounding for links/textbooks. Billed per grounded request
-  // beyond Google's free daily allowance.
-  searchEnabled: bool('SEARCH_ENABLED', true),
+  // Gemini's built-in Google Search. Needs billing on the Google project:
+  // new free-tier projects get no search quota at all.
+  googleSearch: bool('GOOGLE_SEARCH', false),
+  // Free legal book finder (OpenStax + public-domain Open Library), no key.
+  bookSearch: bool('BOOK_SEARCH', true),
+  // Largest PDF the bot downloads and sends as a file (OpenStax books are big).
+  maxPdfMb: int('MAX_PDF_MB', 100),
 
   userRateLimit: int('USER_RATE_LIMIT', 6),
   userRateWindowMs: int('USER_RATE_WINDOW_MIN', 10) * 60_000,
@@ -89,6 +93,9 @@ export const config = {
 
   logLevel: str('LOG_LEVEL', 'info'),
 };
+
+/** Can the bot look anything up at all? */
+config.searchEnabled = config.googleSearch || config.bookSearch;
 
 export function redacted() {
   return {
@@ -104,7 +111,8 @@ export function redacted() {
     prefix: config.commandPrefix,
     dmEnabled: config.dmEnabled,
     defaultChaos: config.defaultChaos,
-    search: config.searchEnabled,
+    googleSearch: config.googleSearch,
+    bookSearch: config.bookSearch,
     loginMethod: config.loginMethod,
   };
 }

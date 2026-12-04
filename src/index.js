@@ -7,12 +7,13 @@
 import { config, configProblems, redacted } from './config.js';
 import { logger } from './logger.js';
 import { createWhatsApp } from './whatsapp.js';
-import { nameFor, recentLinesBy, remember, think } from './brain.js';
+import { describeSticker, nameFor, recentLinesBy, remember, think } from './brain.js';
 import * as commands from './commands.js';
 import { fetchPdf, looksLikePdf } from './files.js';
 import { flush as flushMemory } from './memory.js';
 import { wantsCourseSlides, wantsLink } from './persona.js';
 import { asksGroup, createPolicy } from './policy.js';
+import { addSticker, markUsed, startDescriber, stickerFile } from './stickers.js';
 import { store } from './store.js';
 import {
   callsBotByName,
@@ -28,6 +29,7 @@ import {
   visualKind,
   senderIdentifiers,
   sleep,
+  unwrapMessage,
 } from './util.js';
 
 const IGNORED = (jid) => !jid || jid === 'status@broadcast' || jid.endsWith('@newsletter');
@@ -88,8 +90,8 @@ function gate(ids, speaker, isAdmin) {
 }
 
 /**
- * Send a model result like a person: react, then 1-3 texts, then links on
- * their own, then the PDF itself if a link was one.
+ * Send a model result like a person: react, then 1-3 texts, maybe a sticker,
+ * then links on their own, then the PDF itself if one was found.
  */
 async function deliver({ chatJid, msg, result, kind, mention }) {
   const inGroup = isGroupJid(chatJid);
@@ -107,15 +109,25 @@ async function deliver({ chatJid, msg, result, kind, mention }) {
     if (i < result.bubbles.length - 1) await sleep(randomBetween(300, 1200));
   }
 
+  if (result.sticker) {
+    const sticker = stickerFile(result.sticker);
+    if (sticker) {
+      if (result.bubbles.length) await sleep(randomBetween(400, 1500));
+      await whatsapp.sendSticker(chatJid, sticker.buffer);
+      markUsed(result.sticker);
+      remember(chatJid, 'You', '[sent a sticker]', whatsapp.botNumbers());
+    }
+  }
+
   if (result.links?.length) {
     const linkText = result.links.map((l) => l.url).join('\n');
     await whatsapp.reply(chatJid, linkText, { typing: false });
     remember(chatJid, 'You', linkText, whatsapp.botNumbers());
 
     // Found an actual PDF? Send the file itself, not just the link.
-    const pdfLink = result.links.find((l) => looksLikePdf(l.url));
+    const pdfLink = result.links.find((l) => l.pdf || looksLikePdf(l.url));
     if (pdfLink) {
-      const pdf = await fetchPdf(pdfLink.url);
+      const pdf = await fetchPdf(pdfLink.pdf || pdfLink.url);
       if (pdf) {
         await whatsapp.sendDocument(chatJid, pdf);
         logger.info({ bytes: pdf.buffer.length }, 'sent pdf');
@@ -152,13 +164,26 @@ async function onMessage(msg) {
   const text = messageText(msg);
   const quoted = quotedInfoOf(msg);
   const imageAttached = hasImage(msg) || Boolean(quoted?.hasImage);
-  if (!text && !imageAttached) return;
 
   const ids = senderIdentifiers(msg);
   const inGroup = isGroupJid(chatJid);
   const nemesis = isNemesis(msg, ids);
   const speaker = nemesis ? config.nemesisName : (msg.pushName || 'someone').trim();
   const isAdmin = ids.some((d) => config.adminNumbers.includes(d));
+
+  // --- Sticker stash --------------------------------------------------------
+  // Every sticker people send gets saved (animated ones too). Stickers an admin
+  // DMs the bot are hand-picked additions: save, react, and don't chat back.
+  if (unwrapMessage(msg.message)?.stickerMessage && !nemesis && !store.isMuted(ids)) {
+    const adminDrop = isAdmin && !inGroup;
+    const saving = collectSticker(msg, adminDrop);
+    if (adminDrop) {
+      const item = await saving;
+      await whatsapp.react(msg, item ? '🔥' : '❌');
+      return;
+    }
+  }
+  if (!text && !imageAttached) return;
 
   const visual = visualKind(msg); // 'image' | 'sticker' | null
   const asLine = visual ? `[sent ${visual === 'sticker' ? 'a sticker' : 'an image'}]${text ? ` ${text}` : ''}` : text;
@@ -272,10 +297,21 @@ async function handleRoast({ msg, chatJid, ids, isAdmin, speaker, text, targetJi
   });
 }
 
+async function collectSticker(msg, fromAdmin) {
+  try {
+    const sticker = await whatsapp.downloadSticker(msg);
+    return sticker ? addSticker({ ...sticker, fromAdmin }) : null;
+  } catch (err) {
+    logger.warn({ err: err.message }, 'could not collect sticker');
+    return null;
+  }
+}
+
 async function main() {
   logger.info(redacted(), `starting ${config.botName}`);
   for (const problem of configProblems()) logger.warn(problem);
   await whatsapp.connect();
+  startDescriber(describeSticker);
   const stop = (signal) => {
     logger.info({ signal }, 'shutting down');
     flushMemory();

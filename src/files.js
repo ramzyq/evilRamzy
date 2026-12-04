@@ -4,11 +4,12 @@
  * from hosts that pass the piracy blocklist (checked by the caller and again
  * after redirects here).
  */
+import { config } from './config.js';
 import { logger } from './logger.js';
 import { isBlockedUrl } from './brain.js';
 
-const MAX_BYTES = 25 * 1024 * 1024;
-const TIMEOUT_MS = 30_000;
+const maxBytes = () => config.maxPdfMb * 1024 * 1024;
+const TIMEOUT_MS = 120_000; // big textbooks on slow links
 
 export function looksLikePdf(url) {
   try {
@@ -37,13 +38,13 @@ export async function fetchPdf(url) {
     const type = resp.headers.get('content-type') ?? '';
     if (!/application\/pdf/i.test(type)) return null;
     const declared = Number(resp.headers.get('content-length') ?? 0);
-    if (declared > MAX_BYTES) return null;
+    if (declared > maxBytes()) return null;
 
     const chunks = [];
     let size = 0;
     for await (const chunk of resp.body) {
       size += chunk.length;
-      if (size > MAX_BYTES) return null;
+      if (size > maxBytes()) return null;
       chunks.push(chunk);
     }
     const buffer = Buffer.concat(chunks);

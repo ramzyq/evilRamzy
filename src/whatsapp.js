@@ -5,6 +5,7 @@
  * The QR code is only ever rendered in the terminal. It is never put in a URL
  * for an online QR service: anyone holding that string can link the number.
  */
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import qrcode from 'qrcode-terminal';
 import * as baileys from '@whiskeysockets/baileys';
@@ -168,6 +169,41 @@ export function createWhatsApp({ onMessage }) {
     }
   }
 
+  async function sendSticker(jid, buffer) {
+    if (!sock || !connected || !buffer) return null;
+    try {
+      return await sock.sendMessage(jid, { sticker: buffer });
+    } catch (err) {
+      logger.error({ err: err.message }, 'sticker send failed');
+      return null;
+    }
+  }
+
+  /**
+   * The sticker in this message, for the stash: { buffer, sha, animated }.
+   * `sha` is WhatsApp's own file hash, so forwards of the same sticker match.
+   */
+  async function downloadSticker(msg) {
+    const m = unwrapMessage(msg?.message);
+    const st = m?.stickerMessage;
+    if (!st) return null;
+    try {
+      const buffer = await downloadMediaMessage({ ...msg, message: m }, 'buffer', {}, {
+        logger: baileysLogger,
+        reuploadRequest: sock?.updateMediaMessage,
+      });
+      if (!Buffer.isBuffer(buffer) || !buffer.length) return null;
+      const raw = st.fileSha256;
+      const sha = raw
+        ? Buffer.from(typeof raw === 'string' ? Buffer.from(raw, 'base64') : raw).toString('base64')
+        : createHash('sha256').update(buffer).digest('base64');
+      return { buffer, sha, animated: Boolean(st.isAnimated) };
+    } catch (err) {
+      logger.warn({ err: err.message }, 'sticker download failed');
+      return null;
+    }
+  }
+
   async function sendDocument(jid, { buffer, fileName, mimetype = 'application/pdf' }, { quoted } = {}) {
     if (!sock || !connected) return null;
     try {
@@ -215,5 +251,8 @@ export function createWhatsApp({ onMessage }) {
     return out;
   }
 
-  return { connect, reply, react, markRead, sendDocument, extractImages, botNumbers, isConnected: () => connected };
+  return {
+    connect, reply, react, markRead, sendDocument, sendSticker, downloadSticker, extractImages, botNumbers,
+    isConnected: () => connected,
+  };
 }
