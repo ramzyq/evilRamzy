@@ -6,6 +6,7 @@
  * ({ roast } | { find }), or null for "say nothing".
  */
 import { config } from './config.js';
+import { bufferSize, clearBuffer, profileFor, profileText, resetGroup, REVIEW_LINES } from './learning.js';
 import { addLore, forgetLore, loreFor } from './memory.js';
 import { CHAOS } from './policy.js';
 import { stickerCounts } from './stickers.js';
@@ -13,7 +14,7 @@ import { store } from './store.js';
 import { hasImage, isGroupJid, jidDigits, mentionedJids, quotedInfoOf, unwrapMessage } from './util.js';
 
 const PUBLIC = new Set([
-  'help', 'explain', 'generate', 'gen', 'make', 'roast', 'find', 'book', 'spicy', 'flirt', 'optout', 'optin', 'remember', 'lore', 'id', 'whois',
+  'help', 'explain', 'generate', 'gen', 'make', 'style', 'learn', 'roast', 'find', 'book', 'spicy', 'flirt', 'optout', 'optin', 'remember', 'lore', 'id', 'whois',
 ]);
 
 const CHAOS_LABELS = {
@@ -52,6 +53,8 @@ function helpText(isAdmin) {
     `${p()}spicy off - no 18+ stuff with you (${p()}spicy on to undo)`,
     `${p()}flirt off - no flirting with you at all (${p()}flirt on to undo)`,
     `${p()}optout - don't roast me (${p()}optin to undo)`,
+    `${p()}style - what i've picked up about how this group texts`,
+    `${p()}learn me off - don't learn from my messages (${p()}learn me on to undo)`,
     `${p()}id / ${p()}whois - ids, for setup`,
   ];
   if (isAdmin) {
@@ -60,6 +63,7 @@ function helpText(isAdmin) {
       '*admin*',
       `${p()}chaos 0-3 - how wild i am in this group`,
       `${p()}roastmode 0-3 - how hard i roast in this chat (off / mild / normal / savage)`,
+      `${p()}learn on / off / reset - learning this group's style (reset forgets it)`,
       `${p()}spicymode on/off - 18+ in this group (on by default)`,
       `${p()}forget <number> - delete a memory (numbers from ${p()}lore)`,
       `${p()}off / ${p()}on - shut me up / let me loose here`,
@@ -221,6 +225,38 @@ export function handle({ msg, chatJid, text, isAdmin, senderIds }) {
       if (v === null) return `18+ here is ${store.groupSpicy(chatJid) ? 'on' : 'off'}`;
       store.setGroup(chatJid, { spicy: v });
       return v ? '18+ back on in here 🌶️' : 'okay, keeping this group clean';
+    }
+
+    case 'style': {
+      if (!inGroup) return 'use this inside a group';
+      if (!store.groupLearns(chatJid)) return `learning is off in this group. an admin can turn it on with ${p()}learn on`;
+      const text = profileText(profileFor(chatJid));
+      const pending = bufferSize(chatJid);
+      if (!text) return `still learning how this group texts (${pending} messages so far, first notes after ${REVIEW_LINES}, or within a day)`;
+      return `*how this group texts (what i've picked up)*\n${text}`;
+    }
+
+    case 'learn': {
+      const [a, b] = cmd.args.map((x) => String(x).toLowerCase());
+      // Personal opt-out, anyone: "!learn me off" / "!learn me on".
+      if (a === 'me') {
+        const off = b === 'off' || b === 'no';
+        store.setListMembership('noLearn', senderIds, off);
+        return off ? "okay, i won't learn from your messages" : "okay, i'll learn from your messages again";
+      }
+      if (!isAdmin) return null;
+      if (!inGroup) return 'use this inside a group';
+      if (a === 'reset') {
+        resetGroup(chatJid);
+        return 'forgot everything i learned about how this group texts';
+      }
+      const v = onOff(a);
+      if (v === null) return `learning in this group is ${store.groupLearns(chatJid) ? 'on' : 'off'}. ${p()}learn on / off / reset`;
+      store.setGroup(chatJid, { learn: v });
+      if (!v) clearBuffer(chatJid); // nothing pending is kept once it's off
+      return v
+        ? "learning on. i'll pick up how this group texts"
+        : `learning off. i've dropped the messages i hadn't reviewed yet (the current style notes stay until you ${p()}learn reset)`;
     }
 
     case 'intro':

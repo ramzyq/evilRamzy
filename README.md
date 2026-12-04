@@ -42,6 +42,16 @@ Everyone else keeps getting it. If someone says stop or seems uncomfortable, it 
 - **Google's free tier may use API data to improve its products.** There's no switch for that in the API. To stop it, **enable billing** on the Google Cloud project behind your key; paid-tier data isn't used for training. Set `MONTHLY_TOKEN_CAP` to bound spending.
 - DMs are off by default. Everything else stays in `data/` on your machine (git-ignored).
 
+## Learning each group's style
+
+The bot picks up how each group texts so it fits in: language mix, tone, slang, emoji habits, message style, topics, running jokes and nicknames, what lands and what to avoid.
+
+- Group messages (not commands, the rival bot, muted or opted-out people) are queued in `data/learning.json`, up to 300 per group.
+- A group's first review happens after 30 messages. After that, every 150 messages, or daily if at least 30 came in. The model updates a short **style profile**, and the raw messages are **deleted** straight after; only the profile is kept.
+- The profile goes along with every reply in that group, with instructions to blend in rather than parrot, to keep to the reply language rules, and that the hard lines, roast level and opt-outs always win.
+- **Commands:** `!style` shows what it has picked up (anyone). `!learn me off` / `!learn me on`: personal opt-out (anyone). `!learn off` / `!learn on` / `!learn reset` (admins): `off` also drops unreviewed messages, `reset` forgets the profile.
+- **Privacy:** each review sends that batch of messages to Gemini. On the free tier Google may use API data to improve its products; enable billing to prevent that.
+
 ## Memory (inside jokes)
 
 `data/memory.json` keeps, per chat:
@@ -116,8 +126,8 @@ The hourly cap matters. Steeze Smartbot answers anything that replies to it, so 
 
 You don't need any of these to talk to it.
 
-Everyone: `!help`, `!explain`, `!generate`, `!roast` (reply to someone), `!find`, `!book`, `!remember`, `!lore`, `!spicy on/off`, `!flirt on/off`, `!optout` / `!optin` (being roasted), `!id`, `!whois`
-Admins: `!chaos 0-3`, `!roastmode 0-3`, `!spicymode on/off`, `!forget <n>`, `!intro`, `!off`, `!on`, `!mute`, `!unmute`, `!status`
+Everyone: `!help`, `!explain`, `!generate`, `!style`, `!learn me off/on`, `!roast` (reply to someone), `!find`, `!book`, `!remember`, `!lore`, `!spicy on/off`, `!flirt on/off`, `!optout` / `!optin` (being roasted), `!id`, `!whois`
+Admins: `!chaos 0-3`, `!roastmode 0-3`, `!learn on/off/reset`, `!spicymode on/off`, `!forget <n>`, `!intro`, `!off`, `!on`, `!mute`, `!unmute`, `!status`
 
 ## Setup
 

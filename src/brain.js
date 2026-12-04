@@ -13,6 +13,7 @@ import { config } from './config.js';
 import { logger } from './logger.js';
 import { addLore, loreFor, nameFor, recentLinesBy, remember, transcriptLines } from './memory.js';
 import { BUBBLE_SPLIT, PASS_TOKEN, explainPrompt, situationBrief, systemPrompt } from './persona.js';
+import { profileFor, profileText } from './learning.js';
 import { stickerCandidates } from './stickers.js';
 import { store } from './store.js';
 import { truncate } from './util.js';
@@ -30,6 +31,8 @@ function contextBlock(chatJid) {
       ? `THINGS YOU REMEMBER about this chat:\n${lore.map((l) => `- ${l}`).join('\n')}`
       : 'THINGS YOU REMEMBER about this chat: nothing yet.',
   );
+  const style = profileText(profileFor(chatJid));
+  if (style) out.push(`HOW THIS GROUP TEXTS (learned from their chat):\n${style}`);
   const lines = transcriptLines(chatJid);
   out.push(
     lines.length
@@ -752,4 +755,29 @@ export async function describeSticker(buffer, animated = false) {
     if (!error?.retryable) return null;
   }
   return null;
+}
+
+// --- Learning ---------------------------------------------------------------------
+
+/**
+ * One structured request (prompt + JSON schema) for background jobs like the
+ * group style review. Returns parsed JSON or null; never throws.
+ */
+export async function askJson(prompt, schema, { maxOutputTokens = 2000 } = {}) {
+  if (!config.gemini.apiKey || store.capReached()) return null;
+  const { data, error } = await callWithFallback((model) => ({
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    generationConfig: { ...generationConfigFor(model), temperature: 0.2, maxOutputTokens, responseMimeType: 'application/json', responseSchema: schema },
+    safetySettings: safetySettings(false),
+  }), { timeoutMs: 90_000, hedgeMs: 180_000, slowIsFine: true });
+  if (!data) {
+    logger.warn({ status: error?.status }, 'background request failed');
+    return null;
+  }
+  store.recordTokens(data.usageMetadata?.totalTokenCount ?? 0);
+  try {
+    return JSON.parse((data.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? '').join(''));
+  } catch {
+    return null;
+  }
 }

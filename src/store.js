@@ -15,6 +15,7 @@ const DEFAULTS = {
   noSpicy: [], // identifier digits that opted out of 18+ content (it's on by default)
   noFlirt: [], // identifier digits that opted out of flirting entirely
   introduced: [], // group JIDs the bot has already introduced itself in
+  noLearn: [], // identifier digits whose messages are never used to learn a group's style
   usage: { month: monthKey(), tokens: 0, requests: 0 },
 };
 
@@ -61,6 +62,8 @@ export const store = {
   spicyOptedOut: (ids) => ids.some((d) => state.noSpicy.includes(d)),
   flirtOptedOut: (ids) => ids.some((d) => state.noFlirt.includes(d)),
   groupSpicy: (jid) => group(jid).spicy !== false,
+  groupLearns: (jid) => group(jid).learn !== false,
+  learnOptedOut: (ids) => ids.some((d) => state.noLearn.includes(d)),
   wasIntroduced: (jid) => state.introduced.includes(jid),
   markIntroduced(jid) {
     if (!state.introduced.includes(jid)) {

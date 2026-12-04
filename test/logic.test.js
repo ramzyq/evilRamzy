@@ -1080,3 +1080,74 @@ test('a pdf is recognised by its bytes even with a generic type and a renamed fi
   const labelled = await extractSource({ buffer: pdf, mimetype: 'application/pdf', fileName: 'OPERATING SYSTEMS.pdf', label: 'OPERATING SYSTEMS.pdf, chapters 1-2' });
   assert.equal(labelled.label, 'OPERATING SYSTEMS.pdf, chapters 1-2');
 });
+
+test('learning: buffer -> review -> profile in the prompt; raw messages deleted; opt-outs and switches', async () => {
+  const learning = await import('../src/learning.js');
+  learning._reset();
+  const g = 'learn@g.us';
+  // A brand-new group gets its first review after 30 messages...
+  for (let i = 0; i < 29; i += 1) learning.observe(g, i % 2 ? 'Kofi' : 'Ama', `chale msg ${i}`);
+  assert.equal(learning.due(g), false);
+  learning.observe(g, 'Kofi', 'herh arsenal again');
+  assert.equal(learning.due(g), true);
+
+  let seenPrompt = '';
+  const changed = await learning.review(g, async (prompt, schema) => {
+    seenPrompt = prompt;
+    assert.deepEqual(schema.required, ['language_mix', 'tone', 'slang_and_phrases', 'message_style']);
+    return {
+      language_mix: 'english with pidgin', tone: 'playful, lots of banter', slang_and_phrases: ['chale', 'herh', 'abeg'],
+      emoji_and_punctuation: 'lots of 😂, lowercase', message_style: 'short bursts', topics: ['arsenal', 'exams'],
+      running_jokes_and_nicknames: ['Kofi = "Ghana man time"'], what_lands: ['deadpan roasts'], avoid: ['long messages'],
+    };
+  });
+  assert.equal(changed, true);
+  assert.match(seenPrompt, /\[Kofi\]: herh arsenal again/);
+  assert.match(seenPrompt, /no phone numbers, passwords, grades, health/);
+  assert.equal(learning.bufferSize(g), 0); // raw batch deleted after review
+  const text = learning.profileText(learning.profileFor(g));
+  assert.match(text, /they say: chale, herh, abeg/);
+  assert.match(text, /avoid: long messages/);
+
+  // The profile rides along with replies in that group, not others.
+  const inGroup = buildRequest({ chatJid: g, situation: { kind: 'direct', speaker: 'Ama', text: 'evilramzy hi' } }).contents[0].parts[0].text;
+  assert.match(inGroup, /HOW THIS GROUP TEXTS \(learned from their chat\):\nlanguage: english with pidgin/);
+  assert.ok(!buildRequest({ chatJid: 'other@g.us', situation: { kind: 'direct', speaker: 'A', text: 'x' } }).contents[0].parts[0].text.includes('HOW THIS GROUP TEXTS'));
+  assert.match(systemPrompt(), /blend in, don't perform/);
+
+  // ...after that, every REVIEW_LINES messages (or daily).
+  for (let i = 0; i < learning.REVIEW_LINES - 1; i += 1) learning.observe(g, 'Ama', `more ${i}`);
+  assert.equal(learning.due(g), false);
+  learning.observe(g, 'Ama', 'one more');
+  assert.equal(learning.due(g), true);
+  assert.equal(learning.due(g, Date.now()), true);
+  await learning.review(g, async () => ({ language_mix: 'english with pidgin', tone: 'playful', slang_and_phrases: ['chale', 'herh', 'abeg'], message_style: 'short', avoid: ['long messages'] }));
+
+  // A failed review keeps the messages for next time.
+  learning.observe(g, 'Ama', 'later msg');
+  assert.equal(await learning.review(g, async () => null), false);
+  assert.equal(learning.bufferSize(g), 1);
+
+  // Daily review for quieter groups.
+  const quiet = 'quiet@g.us';
+  for (let i = 0; i < 30; i += 1) learning.observe(quiet, 'A', `m${i}`);
+  assert.equal(learning.due(quiet), true); // never reviewed + 30 messages
+  assert.ok(learning.dueGroups().includes(quiet));
+
+  // Commands.
+  const base = { chatJid: g, senderIds: ['77'], msg: { message: {} } };
+  assert.match(commands.handle({ ...base, isAdmin: false, text: '!style' }), /how this group texts[\s\S]*they say: chale/);
+  assert.match(commands.handle({ ...base, isAdmin: false, text: '!learn me off' }), /won't learn from your messages/);
+  assert.equal(store.learnOptedOut(['77']), true);
+  commands.handle({ ...base, isAdmin: false, text: '!learn me on' });
+  assert.equal(store.learnOptedOut(['77']), false);
+  assert.equal(commands.handle({ ...base, isAdmin: false, text: '!learn off' }), null); // admin only
+  assert.match(commands.handle({ ...base, isAdmin: true, text: '!learn off' }), /learning off/);
+  assert.equal(store.groupLearns(g), false);
+  assert.equal(learning.bufferSize(g), 0); // pending messages dropped when switched off
+  assert.match(commands.handle({ ...base, isAdmin: false, text: '!style' }), /learning is off/);
+  commands.handle({ ...base, isAdmin: true, text: '!learn on' });
+  assert.match(commands.handle({ ...base, isAdmin: true, text: '!learn reset' }), /forgot everything/);
+  assert.equal(learning.profileFor(g), null);
+  learning._reset();
+});

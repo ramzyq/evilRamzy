@@ -7,7 +7,8 @@
 import { config, configProblems, redacted } from './config.js';
 import { logger } from './logger.js';
 import { createWhatsApp } from './whatsapp.js';
-import { describeSticker, explain, nameFor, pickSticker, recentLinesBy, remember, think } from './brain.js';
+import { askJson, describeSticker, explain, nameFor, pickSticker, recentLinesBy, remember, think } from './brain.js';
+import { due, dueGroups, observe, review } from './learning.js';
 import * as commands from './commands.js';
 import { fetchPdf, looksLikePdf } from './files.js';
 import { startAdminServer } from './admin.js';
@@ -226,6 +227,13 @@ async function onMessage(msg) {
   const visual = visualKind(msg); // 'image' | 'sticker' | null
   const asLine = visual ? `[sent ${visual === 'sticker' ? 'a sticker' : 'an image'}]${text ? ` ${text}` : ''}` : text;
   remember(chatJid, speaker, asLine, ids);
+
+  // Learn how this group texts (not commands, the rival bot, muted or opted-out people).
+  if (inGroup && text && !nemesis && !text.startsWith(config.commandPrefix) && store.groupEnabled(chatJid)
+      && store.groupLearns(chatJid) && !store.isMuted(ids) && !store.learnOptedOut(ids)) {
+    observe(chatJid, speaker, text);
+    if (due(chatJid)) void reviewGroup(chatJid);
+  }
 
   const quotedCtx = quoted
     ? {
@@ -534,6 +542,23 @@ async function handleExplain({ msg, chatJid, topic, quoted, imageAttached }) {
   remember(chatJid, 'You', `[explained: ${about.slice(0, 120)}]`, whatsapp.botNumbers());
 }
 
+// --- Learning the group's style ------------------------------------------------
+
+const reviewing = new Set();
+
+/** Review one group's buffered messages into its style profile (one at a time per group). */
+async function reviewGroup(chatJid) {
+  if (reviewing.has(chatJid)) return;
+  reviewing.add(chatJid);
+  try {
+    await review(chatJid, (prompt, schema) => askJson(prompt, schema));
+  } catch (err) {
+    logger.warn({ err: err.message }, 'style review failed');
+  } finally {
+    reviewing.delete(chatJid);
+  }
+}
+
 /** Post the intro once per group (or again on !intro). */
 async function introduce(chatJid, { force = false } = {}) {
   if (!force && store.wasIntroduced(chatJid)) return;
@@ -572,6 +597,10 @@ async function main() {
   await whatsapp.connect();
   startDescriber(describeSticker);
   startAdminServer();
+  // Quiet groups still get a daily style review once enough messages came in.
+  setInterval(() => {
+    for (const jid of dueGroups()) if (store.groupLearns(jid)) void reviewGroup(jid);
+  }, 60 * 60 * 1000).unref();
   const stop = (signal) => {
     logger.info({ signal }, 'shutting down');
     flushMemory();
