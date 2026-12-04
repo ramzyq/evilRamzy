@@ -7,7 +7,7 @@
 import { config, configProblems, redacted } from './config.js';
 import { logger } from './logger.js';
 import { createWhatsApp } from './whatsapp.js';
-import { describeSticker, nameFor, recentLinesBy, remember, think } from './brain.js';
+import { describeSticker, nameFor, pickSticker, recentLinesBy, remember, think } from './brain.js';
 import * as commands from './commands.js';
 import { fetchPdf, looksLikePdf } from './files.js';
 import { startAdminServer } from './admin.js';
@@ -102,6 +102,12 @@ async function deliver({ chatJid, msg, result, kind, mention }) {
   const inGroup = isGroupJid(chatJid);
   if (result.react) await whatsapp.react(msg, result.react);
 
+  // The model asked for a sticker: pick the one that fits the finished reply,
+  // in parallel with sending the text so it adds no delay.
+  const stickerPick = result.stickerWant
+    ? pickSticker({ chatJid, message: messageText(msg), reply: result.bubbles.join(' '), want: result.stickerWant })
+    : null;
+
   // People quote-reply in busy groups, rarely in DMs.
   const quoteFirst = kind === 'roast' || (inGroup ? Math.random() < 0.6 : Math.random() < 0.1);
   for (const [i, bubble] of result.bubbles.entries()) {
@@ -114,14 +120,13 @@ async function deliver({ chatJid, msg, result, kind, mention }) {
     if (i < result.bubbles.length - 1) await sleep(bubbleGapMs());
   }
 
-  if (result.sticker) {
-    const sticker = stickerFile(result.sticker);
-    if (sticker) {
-      if (result.bubbles.length) await sleep(bubbleGapMs());
-      await whatsapp.sendSticker(chatJid, sticker.buffer);
-      markUsed(result.sticker, chatJid);
-      remember(chatJid, 'You', '[sent a sticker]', whatsapp.botNumbers());
-    }
+  const stickerId = stickerPick ? await stickerPick : null;
+  const sticker = stickerId ? stickerFile(stickerId) : null;
+  if (sticker) {
+    if (result.bubbles.length) await sleep(bubbleGapMs());
+    await whatsapp.sendSticker(chatJid, sticker.buffer);
+    markUsed(stickerId, chatJid);
+    remember(chatJid, 'You', '[sent a sticker]', whatsapp.botNumbers());
   }
 
   if (result.links?.length) {

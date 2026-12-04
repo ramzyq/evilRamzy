@@ -58,7 +58,8 @@ It sends the link, and the PDF itself as a WhatsApp file when one exists (e.g. C
 The bot builds its own sticker stash:
 - Every sticker sent in its groups or DMs is saved (once each, up to 400).
 - In the background, the lighter model writes a short description of each one ("crying laughing skull, for when something is too funny"), about one every 20 seconds to stay inside free-tier limits.
-- The model sees a menu of 25 described stickers and sends one when it fits, roughly 1 in 5 replies, sometimes as the whole reply.
+- **Two steps:** the bot first writes its reply and, when a sticker would land, notes the reaction it wants (e.g. "side-eye, you're lying"). A second quick pass then reads the finished reply, the message it answers and that reaction, goes through **every** labelled sticker, and picks the best fit, or none if nothing fits well. That runs while the text is being sent, so it adds no delay. Roughly 1 in 5 replies get one.
+- Stickers sent in a chat in the last 3 hours aren't reused there. Heavily used ones are flagged so fresher ones win, and person-specific stickers (like Apedo's) are only picked when that person or joke is actually in the conversation.
 - **Hand-picking:** stickers an admin sends to the bot's DM are saved as favourites. They're described first, offered more often, and never evicted. The bot reacts 🔥 to confirm and doesn't chat back. (Your number must be in `ADMIN_NUMBERS` for this.)
 - `!status` shows how many are saved and ready.
 - **Label them yourself:** while the bot runs, open http://localhost:3939 on the same computer. You'll see every sticker with its number and label. Edit a label and Save (or Ctrl+Enter), or Delete ones you don't want. Changes apply instantly. Hand-written labels are marked "yours" and the bot treats those stickers as favourites. The page only answers on this computer (`ADMIN_PORT`, 0 = off).

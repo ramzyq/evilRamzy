@@ -25,7 +25,7 @@ const commands = await import('../src/commands.js');
 const { config } = await import('../src/config.js');
 const books = await import('../src/books.js');
 const stickers = await import('../src/stickers.js');
-const { chooseBookLinks, modelOrder, _resetModelHealth } = await import('../src/brain.js');
+const { chooseBookLinks, modelOrder, _resetModelHealth, pickSticker } = await import('../src/brain.js');
 
 const sexualThreshold = (body) =>
   body.safetySettings.find((s) => s.category === 'HARM_CATEGORY_SEXUALLY_EXPLICIT').threshold;
@@ -455,14 +455,14 @@ test('chooseBookLinks: cited results first, else top two; blocked hosts dropped'
   assert.deepEqual(chooseBookLinks(r, [3]), []); // the only cited one is a piracy host: send nothing
 });
 
-test('output parsing picks up sticker and link tags', () => {
-  const out = parseOutput('lmaooo [[sticker:s12]] [[link:2]]');
+test('output parsing picks up the wanted sticker reaction and link tags', () => {
+  const out = parseOutput("lmaooo [[sticker: side-eye, you're lying]] [[link:2]]");
   assert.deepEqual(out.bubbles, ['lmaooo']);
-  assert.equal(out.sticker, 's12');
+  assert.equal(out.stickerWant, "side-eye, you're lying");
   assert.deepEqual(out.linkRefs, [2]);
-  const only = parseOutput('[[sticker:s3]]');
+  const only = parseOutput('[[sticker]]');
   assert.deepEqual(only.bubbles, []);
-  assert.equal(only.sticker, 's3');
+  assert.equal(only.stickerWant, 'whatever fits the reply');
 });
 
 test('sticker stash: dedupe, admin priority, only described stickers offered', async () => {
@@ -473,13 +473,13 @@ test('sticker stash: dedupe, admin priority, only described stickers offered', a
   assert.equal(a.id, again.id);
   assert.equal(again.fromAdmin, true); // admin vouching upgrades it
   stickers.addSticker({ sha: 'bbb', buffer: webp });
-  assert.deepEqual(stickers.stickerMenu(), []); // nothing described yet
+  assert.deepEqual(stickers.stickerCandidates(), []); // nothing described yet
   assert.equal(stickers.stickerFile(a.id), null);
 
   // Admin's sticker is described first, even though the other is queued too.
   const first = await stickers.describeNext(async () => 'crying laughing skull, for when something is too funny');
   assert.equal(first.id, a.id);
-  assert.deepEqual(stickers.stickerMenu(), [{ id: a.id, desc: 'crying laughing skull, for when something is too funny' }]);
+  assert.deepEqual(stickers.stickerCandidates(), [{ id: a.id, desc: 'crying laughing skull, for when something is too funny', uses: 0 }]);
   assert.ok(stickers.stickerFile(a.id).buffer.equals(webp));
 
   // A sticker the model can't read is dropped after two failures.
@@ -636,43 +636,50 @@ test('sticker labelling page: localhost only, relabel and delete work, other hos
   }
 });
 
-test('sticker menu: no runaway favourites, no repeats in a chat, off-menu stickers refused', async () => {
+test('sticker picking: reply first, then the best-fitting sticker from the whole stash', async () => {
   stickers._reset();
   stickers._resetRecent();
   const webp = Buffer.from('RIFF....WEBPVP8 fake');
-  for (let i = 0; i < 60; i += 1) {
-    const s = stickers.addSticker({ sha: `menu-${i}`, buffer: webp, fromAdmin: true });
-    await stickers.describeNext(async () => `sticker number ${i}`);
-    assert.ok(s);
+  const labels = ['side-eye dog, for when someone is lying', 'crying laughing skull, for something too funny', 'Apedo in a suit, only for Apedo jokes'];
+  for (const [i, label] of labels.entries()) {
+    stickers.addSticker({ sha: `pick-${i}`, buffer: webp });
+    await stickers.describeNext(async () => label);
   }
-  const heavy = stickers.listStickers()[0].id;
-  for (let i = 0; i < 7; i += 1) stickers.markUsed(heavy); // like s13 before the fix
+  const [lie, laugh, apedo] = stickers.listStickers().map((s) => s.id);
 
-  // Over many replies, the heavily used sticker shows up less than a typical one.
-  let heavyHits = 0;
-  let otherHits = 0;
-  const other = stickers.listStickers()[30].id;
-  for (let i = 0; i < 2000; i += 1) {
-    const ids = stickers.stickerMenu('g1@g.us').map((m) => m.id);
-    assert.equal(ids.length, 25);
-    if (ids.includes(heavy)) heavyHits += 1;
-    if (ids.includes(other)) otherHits += 1;
-  }
-  assert.ok(heavyHits < otherHits / 2, `heavy ${heavyHits} vs other ${otherHits}`);
-
-  // Sent in this chat -> left out of this chat's menus for a while, not other chats'.
-  stickers.markUsed(other, 'g1@g.us');
-  for (let i = 0; i < 200; i += 1) assert.ok(!stickers.stickerMenu('g1@g.us').some((m) => m.id === other));
-  let elsewhere = 0;
-  for (let i = 0; i < 200; i += 1) if (stickers.stickerMenu('g2@g.us').some((m) => m.id === other)) elsewhere += 1;
-  assert.ok(elsewhere > 0);
-
-  // The model can't send a sticker that wasn't on this turn's menu.
-  const { result } = await withFakeFetch([okReply(`lol [[sticker:${other}]]`)], () =>
-    think({ chatJid: 'g1@g.us', situation: { kind: 'direct', speaker: 'Kofi', text: 'evilramzy ei' } }),
+  // The reply itself no longer carries a sticker id, just the reaction wanted.
+  const thought = await withFakeFetch([okReply("you're lying and you know it [[sticker: side-eye, lying]]")], () =>
+    think({ chatJid: 'g9@g.us', situation: { kind: 'direct', speaker: 'Kofi', text: 'evilramzy i read all night' } }),
   );
-  assert.deepEqual(result.bubbles, ['lol']);
-  assert.equal(result.sticker, null);
+  assert.deepEqual(thought.result.bubbles, ["you're lying and you know it"]);
+  assert.equal(thought.result.stickerWant, 'side-eye, lying');
+  assert.equal(thought.result.sticker, undefined);
+
+  // The picker sees the finished reply, the message, the wanted reaction and every sticker.
+  const picked = await withFakeFetch([okReply(lie)], () =>
+    pickSticker({ chatJid: 'g9@g.us', message: 'i read all night', reply: "you're lying and you know it", want: 'side-eye, lying' }),
+  );
+  assert.equal(picked.result, lie);
+  const prompt = picked.calls[0].body.contents[0].parts[0].text;
+  assert.match(prompt, /the reply that was just sent: "you're lying and you know it"/);
+  assert.match(prompt, /reaction wanted: "side-eye, lying"/);
+  for (const id of [lie, laugh, apedo]) assert.ok(prompt.includes(`${id}: `), `${id} offered`);
+  assert.match(prompt, /only fits if that person or joke is in the message or the reply/);
+
+  // NONE, or an id that isn't in the stash, sends nothing.
+  assert.equal((await withFakeFetch([okReply('NONE')], () => pickSticker({ chatJid: 'g9@g.us', reply: 'ok', want: 'x' }))).result, null);
+  assert.equal((await withFakeFetch([okReply('s999')], () => pickSticker({ chatJid: 'g9@g.us', reply: 'ok', want: 'x' }))).result, null);
+
+  // A sticker sent in a chat recently isn't offered there again for a while (but is elsewhere).
+  stickers.markUsed(lie, 'g9@g.us');
+  assert.ok(!stickers.stickerCandidates('g9@g.us').some((c) => c.id === lie));
+  assert.ok(stickers.stickerCandidates('other@g.us').some((c) => c.id === lie));
+
+  // Heavily used stickers are flagged so the picker prefers fresh ones.
+  for (let i = 0; i < 3; i += 1) stickers.markUsed(laugh);
+  const flagged = await withFakeFetch([okReply('NONE')], () => pickSticker({ chatJid: 'x@g.us', reply: 'lol', want: 'laughing' }));
+  assert.ok(flagged.calls[0].body.contents[0].parts[0].text.includes(`${laugh}: crying laughing skull, for something too funny (already sent a lot)`));
+
   stickers._reset();
   stickers._resetRecent();
 });

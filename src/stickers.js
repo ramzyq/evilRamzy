@@ -16,7 +16,6 @@ const DIR = path.join(config.dataDir, 'stickers');
 const INDEX = path.join(DIR, 'index.json');
 const MAX_STICKERS = 400;
 const MAX_BYTES = 1024 * 1024;
-const MENU_SIZE = 25;
 const DESCRIBE_EVERY_MS = 20_000; // gentle on the free-tier rate limit
 const DESCRIBE_PER_DAY = 150;
 const MAX_DESCRIBE_FAILS = 2;
@@ -157,31 +156,27 @@ export function markUsed(id, chatJid = null) {
   }
 }
 
-/**
- * How likely a sticker is to make the menu. Hand-labelled and admin-sent
- * stickers get a mild boost; every past use lowers the odds, so no sticker
- * can take over just by having been picked before.
- */
-export function stickerWeight(s) {
-  const boost = s.labelledByHand ? 1.5 : s.fromAdmin ? 1.2 : 1;
-  return boost / (1 + s.uses);
-}
+const MAX_CANDIDATES = 150;
+const words = (t) => new Set(String(t ?? '').toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []);
 
 /**
- * What the model sees for one reply: up to MENU_SIZE labelled stickers,
- * drawn at random (weighted, without replacement), leaving out whatever was
- * sent in this chat in the last few hours. A fresh mix every time, so the
- * model can't keep grabbing the same few.
+ * Stickers the picker may choose from for this chat: every labelled one not
+ * sent here in the last few hours. With a very large stash, keep the
+ * MAX_CANDIDATES whose labels share the most words with `hint` (plus some
+ * randomness so the rest still get a chance).
  */
-export function stickerMenu(chatJid = null, random = Math.random) {
+export function stickerCandidates(chatJid = null, hint = '', random = Math.random) {
   const skip = chatJid ? recentIds(chatJid) : new Set();
   const pool = db.items.filter((s) => s.desc && !skip.has(s.id));
-  // Weighted sampling without replacement (Efraimidis-Spirakis): sort by u^(1/w).
+  const pick = (s) => ({ id: s.id, desc: s.desc, uses: s.uses });
+  if (pool.length <= MAX_CANDIDATES) return pool.map(pick);
+  const want = words(hint);
+  const score = (s) => [...words(s.desc)].filter((w) => want.has(w)).length + random();
   return pool
-    .map((s) => ({ s, key: random() ** (1 / stickerWeight(s)) }))
-    .sort((a, b) => b.key - a.key)
-    .slice(0, MENU_SIZE)
-    .map(({ s }) => ({ id: s.id, desc: s.desc }));
+    .map((s) => ({ s, k: score(s) }))
+    .sort((a, b) => b.k - a.k)
+    .slice(0, MAX_CANDIDATES)
+    .map(({ s }) => pick(s));
 }
 
 /** For tests. */

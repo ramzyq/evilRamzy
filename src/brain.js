@@ -13,7 +13,7 @@ import { config } from './config.js';
 import { logger } from './logger.js';
 import { addLore, loreFor, nameFor, recentLinesBy, remember, transcriptLines } from './memory.js';
 import { BUBBLE_SPLIT, PASS_TOKEN, situationBrief, systemPrompt } from './persona.js';
-import { stickerMenu } from './stickers.js';
+import { stickerCandidates } from './stickers.js';
 import { store } from './store.js';
 import { truncate } from './util.js';
 
@@ -22,7 +22,7 @@ export { nameFor, recentLinesBy, remember };
 const API_ROOT = 'https://generativelanguage.googleapis.com/v1beta/models';
 const MAX_TOOL_ROUNDS = 2;
 
-function contextBlock(chatJid, menu = stickerMenu(chatJid)) {
+function contextBlock(chatJid) {
   const out = [];
   const lore = loreFor(chatJid);
   out.push(
@@ -30,9 +30,6 @@ function contextBlock(chatJid, menu = stickerMenu(chatJid)) {
       ? `THINGS YOU REMEMBER about this chat:\n${lore.map((l) => `- ${l}`).join('\n')}`
       : 'THINGS YOU REMEMBER about this chat: nothing yet.',
   );
-  if (menu.length) {
-    out.push(`STICKERS YOU HAVE (send with [[sticker:id]]):\n${menu.map((s) => `${s.id}: ${s.desc}`).join('\n')}`);
-  }
   const lines = transcriptLines(chatJid);
   out.push(
     lines.length
@@ -176,7 +173,7 @@ function generationConfigFor(model) {
  * (the model's function call and our function response).
  */
 export function buildRequest({
-  chatJid, situation, images = [], search = false, model = config.gemini.model, extraContents = [], menu,
+  chatJid, situation, images = [], search = false, model = config.gemini.model, extraContents = [],
 }) {
   const tools = toolsFor(search, situation);
   const brief = situationBrief({
@@ -184,7 +181,7 @@ export function buildRequest({
     webSearch: Boolean(search && googleSearchUsable(situation)),
     bookSearch: Boolean(search && !googleSearchUsable(situation) && config.bookSearch),
   });
-  const parts = [{ text: `${contextBlock(chatJid, menu ?? stickerMenu(chatJid))}\n\n${brief}` }];
+  const parts = [{ text: `${contextBlock(chatJid)}\n\n${brief}` }];
   for (const img of images) {
     parts.push({ inlineData: { mimeType: img.mimeType || 'image/jpeg', data: img.base64 } });
   }
@@ -216,11 +213,11 @@ export function humanize(text) {
 
 /**
  * Split raw model output into what gets sent.
- * Returns { pass, bubbles, react, sticker, linkRefs, memos }.
+ * Returns { pass, bubbles, react, stickerWant, linkRefs, memos }.
  */
 export function parseOutput(raw) {
   let text = String(raw ?? '');
-  if (text.includes(PASS_TOKEN)) return { pass: true, bubbles: [], react: null, sticker: null, linkRefs: [], memos: [] };
+  if (text.includes(PASS_TOKEN)) return { pass: true, bubbles: [], react: null, stickerWant: null, linkRefs: [], memos: [] };
 
   const memos = [];
   text = text.replace(/\[\[\s*remember\s*:\s*([^\]]+?)\s*\]\]/gi, (_, note) => {
@@ -234,9 +231,11 @@ export function parseOutput(raw) {
     return '';
   });
 
-  let sticker = null;
-  text = text.replace(/\[\[\s*sticker\s*:\s*(s\d+)\s*\]\]/gi, (_, id) => {
-    sticker ??= id.toLowerCase();
+  // [[sticker: the reaction wanted]] - the actual sticker is picked afterwards
+  // to match the finished reply (pickSticker).
+  let stickerWant = null;
+  text = text.replace(/\[\[\s*sticker\s*(?::\s*([^\]]*?))?\s*\]\]/gi, (_, want) => {
+    stickerWant ??= (want ?? '').trim() || 'whatever fits the reply';
     return '';
   });
 
@@ -261,7 +260,7 @@ export function parseOutput(raw) {
       return truncate(b, room);
     });
 
-  return { pass: false, bubbles, react, sticker, linkRefs, memos: memos.slice(0, 2) };
+  return { pass: false, bubbles, react, stickerWant, linkRefs, memos: memos.slice(0, 2) };
 }
 
 /** Pick the book results to attach: the ones the model cited, else the top two. */
@@ -451,8 +450,6 @@ export async function think({ chatJid, situation, images = [], search = false })
   if (store.capReached()) return { ok: false, reason: 'cap' };
 
   let sit = situation;
-  // One sticker menu per reply, so every attempt and tool round sees the same list.
-  const menu = stickerMenu(chatJid);
   const extraContents = [];
   const bookResults = [];
   let data;
@@ -460,7 +457,7 @@ export async function think({ chatJid, situation, images = [], search = false })
   for (let round = 0; ; round += 1) {
     const allowTools = round < MAX_TOOL_ROUNDS;
     let result = await callWithFallback((model) =>
-      buildRequest({ chatJid, situation: sit, images, search: search && allowTools, model, extraContents, menu }),
+      buildRequest({ chatJid, situation: sit, images, search: search && allowTools, model, extraContents }),
     );
 
     // Google Search has its own quota (none on new free-tier projects). Fall
@@ -469,7 +466,7 @@ export async function think({ chatJid, situation, images = [], search = false })
       logger.warn('google search quota exhausted or unavailable, using free book search instead');
       sit = { ...sit, searchDown: true };
       result = await callWithFallback((model) =>
-        buildRequest({ chatJid, situation: sit, images, search: search && allowTools, model, extraContents, menu }),
+        buildRequest({ chatJid, situation: sit, images, search: search && allowTools, model, extraContents }),
       );
     }
     if (!result.data) return { ok: false, reason: reasonFor(result.error?.status) };
@@ -502,10 +499,53 @@ export async function think({ chatJid, situation, images = [], search = false })
 
   const links = bookResults.length ? chooseBookLinks(bookResults, out.linkRefs) : await linksFrom(candidate);
   if (links.length) logger.info({ links: links.length }, 'answer comes with links');
-  // Only a sticker that was actually on offer this turn (not one it remembers from before).
-  const sticker = out.sticker && menu.some((m) => m.id === out.sticker) ? out.sticker : null;
-  if (!out.bubbles.length && !out.react && !sticker && !links.length) return { ok: false, reason: 'empty' };
-  return { ok: true, bubbles: out.bubbles, react: out.react, sticker, links };
+  if (!out.bubbles.length && !out.react && !out.stickerWant && !links.length) return { ok: false, reason: 'empty' };
+  return { ok: true, bubbles: out.bubbles, react: out.react, stickerWant: out.stickerWant, links };
+}
+
+/**
+ * Step two of a sticker reply: with the reply already written, choose the
+ * sticker from the whole stash whose label best fits what was said, the
+ * message being answered and the reaction the model asked for. Returns a
+ * sticker id or null when nothing fits well. Never throws.
+ */
+export async function pickSticker({ chatJid, message = '', reply = '', want = '' }) {
+  try {
+    const candidates = stickerCandidates(chatJid, `${want} ${reply} ${message}`);
+    if (!candidates.length || !config.gemini.apiKey || store.capReached()) return null;
+
+    const prompt = [
+      'you choose a whatsapp sticker to send right after a reply in a ghanaian group chat.',
+      '',
+      `message being answered: "${truncate(message || '(none)', 300)}"`,
+      `the reply that was just sent: "${truncate(reply || '(no text, the sticker is the whole reply)', 400)}"`,
+      `reaction wanted: "${truncate(want, 120)}"`,
+      '',
+      'stickers (id: label):',
+      ...candidates.map((c) => `${c.id}: ${c.desc}${c.uses >= 3 ? ' (already sent a lot)' : ''}`),
+      '',
+      'pick the ONE sticker whose label best matches the meaning and vibe of the reply and the reaction wanted.',
+      '- a label about a specific person or inside joke only fits if that person or joke is in the message or the reply.',
+      '- prefer stickers not marked "already sent a lot" unless one is clearly the perfect fit.',
+      '- if none genuinely fits, answer NONE. a wrong sticker is worse than no sticker.',
+      'answer with only the id (like s12) or NONE.',
+    ].join('\n');
+
+    const { data } = await callWithFallback((model) => ({
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      generationConfig: { ...generationConfigFor(model), temperature: 0.2, maxOutputTokens: 20 },
+    }));
+    if (!data) return null;
+    store.recordTokens(data.usageMetadata?.totalTokenCount ?? 0);
+    const answer = (data.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? '').join('').trim();
+    const id = answer.match(/\bs\d+\b/i)?.[0]?.toLowerCase();
+    const chosen = id && candidates.some((c) => c.id === id) ? id : null;
+    logger.info({ want, chosen: chosen ?? 'none' }, 'sticker picked');
+    return chosen;
+  } catch (err) {
+    logger.warn({ err: err.message }, 'sticker pick failed');
+    return null;
+  }
 }
 
 // --- Stickers -------------------------------------------------------------------
