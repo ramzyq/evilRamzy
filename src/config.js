@@ -73,7 +73,7 @@ export const config = {
     model: str('GEMINI_MODEL', 'gemini-3.5-flash'),
     // Used when the main model is overloaded, rate-limited or retired.
     fallbackModel: str('GEMINI_FALLBACK_MODEL', 'gemini-3.5-flash-lite'),
-    temperature: Number.parseFloat(str('GEMINI_TEMPERATURE', '1.0')) || 1.0,
+    temperature: Number.parseFloat(str('GEMINI_TEMPERATURE', '0.8')) || 0.8,
     maxOutputTokens: int('GEMINI_MAX_OUTPUT_TOKENS', 400),
     timeoutMs: 45_000,
   },

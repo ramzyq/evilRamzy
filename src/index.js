@@ -35,17 +35,16 @@ import {
 const IGNORED = (jid) => !jid || jid === 'status@broadcast' || jid.endsWith('@newsletter');
 
 const RATE_LIMIT_LINES = [
-  'chale rest. i no be your free wifi',
-  'herh you don talk reach. go drink water come back',
-  'mepa wo kyɛw, me nso me brɛ. later',
-  "i'm tired of you specifically. come back later",
+  "ok you've talked enough for now. later",
+  'i need a break from you specifically. try me in a bit',
+  "you've used up your turns. come back later",
 ];
 
 const FAILURE_LINES = {
-  cap: 'my data finish for this month 😭 talk later',
-  quota: 'too many of you dey disturb me at once. give me a minute',
-  blocked: 'even i no go talk that one 💀',
-  timeout: 'network dey do me somehow. say that again?',
+  cap: "i'm out of data for the month. talk later",
+  quota: 'too many of you at once. give me a minute',
+  blocked: 'not saying that one 💀',
+  timeout: 'my network is acting up. say that again?',
 };
 
 const ASKED_KINDS = ['direct', 'dm', 'roast', 'find'];
