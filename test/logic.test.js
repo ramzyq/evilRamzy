@@ -1,10 +1,13 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const dataDir = path.join(os.tmpdir(), `evilramzy-test-${process.pid}`);
+// A brand-new folder every run: Windows reuses process ids, and a leftover
+// folder from an earlier run (with its saved settings) made tests flaky.
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'evilramzy-test-'));
+after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
 process.env.DOTENV_CONFIG_PATH = path.join(dataDir, 'no-such.env'); // never load the real .env
 process.env.DATA_DIR = dataDir;
 process.env.BOT_NAME = 'evilRamzy';
