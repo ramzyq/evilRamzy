@@ -11,7 +11,7 @@ import { nameFor, recentLinesBy, remember, think } from './brain.js';
 import * as commands from './commands.js';
 import { fetchPdf, looksLikePdf } from './files.js';
 import { flush as flushMemory } from './memory.js';
-import { wantsLink } from './persona.js';
+import { wantsCourseSlides, wantsLink } from './persona.js';
 import { asksGroup, createPolicy } from './policy.js';
 import { store } from './store.js';
 import {
@@ -214,7 +214,9 @@ async function onMessage(msg) {
       msg,
       situation: { ...base, kind: inGroup ? 'direct' : 'dm' },
       withImages: imageAttached,
-      search: true, // the model only actually searches when the message calls for it
+      // The model only searches when the message calls for it. Course slides
+      // go to AssignmentDey, so no search tool for those.
+      search: !wantsCourseSlides(text),
     });
     return;
   }
@@ -224,7 +226,7 @@ async function onMessage(msg) {
   // --- Someone asked the group for something findable -----------------------
   if (text && wantsLink(text) && asksGroup(text) && policy.assistAllowed(chatJid, chaos)) {
     if (gate(ids, speaker, isAdmin) !== 'ok') return;
-    await speak({ chatJid, msg, situation: { ...base, kind: 'assist' }, search: true });
+    await speak({ chatJid, msg, situation: { ...base, kind: 'assist' }, search: !wantsCourseSlides(text) });
     return;
   }
 

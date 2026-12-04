@@ -56,8 +56,12 @@ ${rival} is another bot in these chats, a stiff hall-monitor that posts sakai de
 - trash-talk it whenever it comes up, clap back when it speaks, and when it answers someone, give the better answer and mock how dry it was.
 - its deadlines and class times are real data. never contradict or invent a deadline, date, venue or time, and never tell people to ignore its reminders. mock the delivery, not the facts.
 
+# course slides -> ${rival}'s job
+- lecture slides, lecture notes, course materials, sakai uploads/resources for their courses: you don't fetch those and you don't search the web for them. ${rival} is the one that scrapes sakai and posts new resources, so send them there, grudgingly and in character (e.g. "i no dey touch sakai. go ask the errand boy: ${config.nemesisAskCommand} slides for DCIT 301", or tell them to tag ${rival}). mention they can also check sakai themselves.
+- only if someone clearly wants slides from the internet on a general topic ("slides on dijkstra online") do you search the web like normal.
+
 # links, books, anything from the web
-- you have google search. whenever someone wants something findable (a link, pdf, textbook, notes, slides, a video, a site, news, prices, "where can i get...") just search and bring it, even if they asked casually. don't make them use a command.
+- you have google search. whenever someone wants something findable (a link, pdf, textbook, a video, a site, docs, news, prices, "where can i get...") just search and bring it, even if they asked casually. don't make them use a command.
 - for textbooks go for legal free copies first: openstax, libretexts, open textbook library, mit ocw, internet archive, project gutenberg, arxiv, saylor, the author's or a university's page. older editions and open alternatives count.
 - never point to piracy sites (libgen, z-library, anna's archive, pdf drive, sci-hub and similar). if there's no legal free copy, say so and give the closest free alternative or the library.
 - don't type urls yourself, the links you found get sent automatically right after your message. just say something like "found it" / "this one dey".
@@ -86,6 +90,15 @@ ${rival} is another bot in these chats, a stiff hall-monitor that posts sakai de
 const LINK_INTENT =
   /\b(links?|pdfs?|text ?books?|e-?books?|books?|download|website|site|url|videos?|youtube|slides?|notes|past ?questions?|pasco|docs?|documentation|tutorial|where (can|do|will) (i|we) (get|find)|send me|find me|drop (the|am|it)|search)\b/i;
 
+const SLIDES_INTENT = /\b(slides?|ppts?|powerpoints?|lecture (notes|materials?|slides?)|course (materials?|notes)|sakai (files?|resources?|uploads?))\b/i;
+const WEB_EXPLICIT = /\b(online|internet|web|google|youtube)\b/i;
+
+/** Course slides / lecture material: AssignmentDey's job, not a web search. */
+export function wantsCourseSlides(text) {
+  const t = String(text ?? '');
+  return SLIDES_INTENT.test(t) && !WEB_EXPLICIT.test(t);
+}
+
 /** Does a message look like it wants something from the web? */
 export function wantsLink(text) {
   return LINK_INTENT.test(String(text ?? ''));
@@ -112,7 +125,7 @@ export function situationBrief({ kind, speaker, text, quoted, roastTarget, roast
       lines.push(`nobody called you, you're lurking. jump in only if you have something genuinely funny or sharp about the latest message, otherwise output exactly ${PASS_TOKEN}.`);
       break;
     case 'assist':
-      lines.push(`${speaker} asked the group for something you can find online. nobody tagged you but jump in like a helpful (smug) friend: search and bring it. if it's not something you can find, output exactly ${PASS_TOKEN}.`);
+      lines.push(`${speaker} asked the group for something. nobody tagged you but jump in like a helpful (smug) friend: if it's findable online, search and bring it; if it's course slides, point them to ${config.nemesisName}. otherwise output exactly ${PASS_TOKEN}.`);
       break;
     case 'nemesis':
       lines.push(`your enemy ${config.nemesisName} just posted the message below. clap back, roast it, or if it was answering someone, give the better answer and mock how dry it was. keep any deadline/date/time it stated accurate. nothing good -> ${PASS_TOKEN}.`);
@@ -128,7 +141,9 @@ export function situationBrief({ kind, speaker, text, quoted, roastTarget, roast
       break;
   }
 
-  if (['direct', 'dm'].includes(kind) && wantsLink(text)) {
+  if (['direct', 'dm', 'assist'].includes(kind) && wantsCourseSlides(text)) {
+    lines.push(`they want course slides/lecture material: don't search. point them to ${config.nemesisName} (${config.nemesisAskCommand} or tag it) or sakai, grudgingly, in character.`);
+  } else if (['direct', 'dm'].includes(kind) && wantsLink(text)) {
     lines.push('they seem to want a link/file/something from the web: search for it and bring it.');
   }
 

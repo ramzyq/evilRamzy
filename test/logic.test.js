@@ -14,7 +14,7 @@ const { createPolicy, CHAOS, asksGroup } = await import('../src/policy.js');
 const { buildRequest, humanize, parseOutput, remember, recentLinesBy, nameFor, isBlockedUrl, linksFrom } =
   await import('../src/brain.js');
 const memory = await import('../src/memory.js');
-const { wantsLink, systemPrompt } = await import('../src/persona.js');
+const { wantsLink, wantsCourseSlides, systemPrompt } = await import('../src/persona.js');
 const { store } = await import('../src/store.js');
 const { looksLikePdf, fileNameFor } = await import('../src/files.js');
 const { callsBotByName, senderIdentifiers, messageText, quotedInfoOf, visualKind, hasImage } = await import('../src/util.js');
@@ -254,4 +254,21 @@ test('the turn tells the model a picture is attached', () => {
   });
   assert.match(quotedSticker.contents[0].parts[0].text, /replying to Kofi: "\[sticker\]" \(that sticker is attached too\)/);
   assert.match(systemPrompt(), /never bodies, weight, skin/);
+});
+
+test('course slides go to AssignmentDey, not a web search', () => {
+  assert.ok(wantsCourseSlides('steeze abeg send me the DCIT 301 slides'));
+  assert.ok(wantsCourseSlides('anyone get the lecture notes for stat 333?'));
+  assert.ok(wantsCourseSlides('who get the ppt for yesterday'));
+  assert.ok(!wantsCourseSlides('slides on dijkstra algorithm online'));
+  assert.ok(!wantsCourseSlides('send me the CLRS pdf'));
+
+  const direct = buildRequest({ chatJid: 'c5', situation: { kind: 'direct', speaker: 'Kwame', text: 'steeze send the DCIT 301 slides' } });
+  const t = direct.contents[0].parts[0].text;
+  assert.match(t, /course slides\/lecture material: don't search\. point them to AssignmentDey \(\/ask or tag it\)/);
+  assert.ok(!t.includes('search for it and bring it'));
+
+  const book = buildRequest({ chatJid: 'c5', situation: { kind: 'direct', speaker: 'Kwame', text: 'steeze send me the CLRS pdf' } });
+  assert.match(book.contents[0].parts[0].text, /search for it and bring it/);
+  assert.match(systemPrompt(), /# course slides -> AssignmentDey's job/);
 });

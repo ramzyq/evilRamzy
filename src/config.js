@@ -55,6 +55,8 @@ export const config = {
   // The rival bot's number(s) and/or LID digits. Use !whois on one of its
   // messages to find what to put here.
   nemesisNumbers: numberList('NEMESIS_NUMBERS'),
+  // How people ask the nemesis things; course slides are sent its way.
+  nemesisAskCommand: str('NEMESIS_ASK_COMMAND', '/ask'),
 
   adminNumbers: numberList('ADMIN_NUMBERS'),
   commandPrefix: str('COMMAND_PREFIX', '!'),
