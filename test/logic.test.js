@@ -7,7 +7,7 @@ import path from 'node:path';
 const dataDir = path.join(os.tmpdir(), `evilramzy-test-${process.pid}`);
 process.env.DATA_DIR = dataDir;
 process.env.BOT_NAME = 'evilRamzy';
-process.env.BOT_ALIASES = 'evilRamzy,evil ramzy,ramzy';
+delete process.env.BOT_ALIASES; // use the default
 process.env.GEMINI_MODEL = 'gemini-2.5-flash';
 
 const { createPolicy, CHAOS, asksGroup } = await import('../src/policy.js');
@@ -23,12 +23,16 @@ const commands = await import('../src/commands.js');
 const sexualThreshold = (body) =>
   body.safetySettings.find((s) => s.category === 'HARM_CATEGORY_SEXUALLY_EXPLICIT').threshold;
 
-test('alias detection matches whole words only', () => {
-  const aliases = ['evilramzy', 'evil ramzy', 'ramzy'];
-  assert.ok(callsBotByName('Ramzy, you dey?', aliases));
-  assert.ok(callsBotByName('ei evilRamzy!!', aliases));
-  assert.ok(callsBotByName('Evil Ramzy where you dey', aliases));
-  assert.ok(!callsBotByName('the ramzyd look', aliases));
+test('only the full name evilRamzy (any case) summons it', async () => {
+  const { config } = await import('../src/config.js');
+  assert.deepEqual(config.botAliases, ['evilramzy']); // default: full name only
+  const aliases = config.botAliases;
+  assert.ok(callsBotByName('evilRamzy, you dey?', aliases));
+  assert.ok(callsBotByName('ei EVILRAMZY!!', aliases));
+  assert.ok(callsBotByName('@evilramzy roast am', aliases));
+  assert.ok(!callsBotByName('ramzy you dey come?', aliases));
+  assert.ok(!callsBotByName('evil ramzy where you dey', aliases));
+  assert.ok(!callsBotByName('evilramzys', aliases));
 });
 
 test('user rate limit warns once, then goes silent', () => {

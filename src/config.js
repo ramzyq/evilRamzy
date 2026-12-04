@@ -47,8 +47,10 @@ export const config = {
   stateFile: path.join(dataDir, 'state.json'),
 
   botName,
-  // Words that summon the bot without an @mention ("ramzy, what do you think?").
-  botAliases: wordList('BOT_ALIASES', `${botName},evil ramzy,ramzy`),
+  // Words that summon the bot without an @mention (case-insensitive, whole
+  // word): "evilramzy what do you think?". Only the full name by default, so
+  // talking about or to a real Ramzy never wakes it.
+  botAliases: wordList('BOT_ALIASES', botName),
   creatorName: str('CREATOR_NAME'),
 
   nemesisName: str('NEMESIS_NAME', 'AssignmentDey'),
@@ -81,7 +83,7 @@ export const config = {
   userRateLimit: int('USER_RATE_LIMIT', 6),
   userRateWindowMs: int('USER_RATE_WINDOW_MIN', 10) * 60_000,
   monthlyTokenCap: int('MONTHLY_TOKEN_CAP', 3_000_000),
-  maxReplyChars: int('MAX_REPLY_CHARS', 900),
+  maxReplyChars: int('MAX_REPLY_CHARS', 700),
 
   logLevel: str('LOG_LEVEL', 'info'),
 };

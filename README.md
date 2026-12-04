@@ -6,7 +6,7 @@ A WhatsApp group member who happens to be a bot. It roasts, flirts (18+ by defau
 
 | Situation | What happens |
 |---|---|
-| You @mention it, reply to it, or say its name ("ramzy…") | It answers in whatever mood fits: roast, flirt, joke, or rude-but-correct help |
+| You type its name ("evilRamzy" or "evilramzy", any case), @mention it, or reply to one of its messages | It answers in whatever mood fits: roast, flirt, joke, or rude-but-correct help |
 | You send it a picture or sticker, or reply to one and tag it | It actually looks at it: roasts the fit, laughs at the meme, matches the sticker energy, or reads a screenshot of code / an error / a question and answers it |
 | Someone posts a meme or pic in the group | It reacts uninvited more often than to text (3× the usual butt-in chance) |
 | You DM it | It chats privately (turn off with `DM_ENABLED=false`) |
@@ -19,7 +19,7 @@ A WhatsApp group member who happens to be a bot. It roasts, flirts (18+ by defau
 ## Texting like a person
 
 - Lowercase by default, with capitals only for effect or where needed (course codes, acronyms)
-- Short replies, sometimes split across 2–3 separate messages
+- Short texts (usually 2–12 words), sometimes split across 2–3 separate messages, never paragraphs in banter. Real explanations stay tight and get split up too.
 - Sometimes it only reacts with an emoji
 - Read ticks, then a pause, then a "typing…" time that matches the message length
 - Quote-replies sometimes in groups, rarely in DMs
