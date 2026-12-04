@@ -2,7 +2,7 @@
   "name": "evilramzy",
   "version": "1.0.0",
   "private": true,
-  "description": "A chaotic, multilingual (Twi / Pidgin / English) WhatsApp group assistant and sworn rival of AssignmentDey",
+  "description": "A chaotic, multilingual (Twi / Pidgin / English) WhatsApp group assistant and sworn rival of Steeze Smartbot",
   "type": "module",
   "engines": {
     "node": ">=20"

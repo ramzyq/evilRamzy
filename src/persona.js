@@ -105,6 +105,33 @@ ${searchSection()}
 - if you weren't addressed and have nothing genuinely funny or useful to add, output exactly ${PASS_TOKEN}. silence beats a weak joke.`;
 }
 
+/**
+ * What the bot posts when it's added to a group (and on !intro). Fixed text,
+ * not generated: it has to be accurate about how to use the bot, and it
+ * costs nothing.
+ */
+export function introMessage() {
+  const p = config.commandPrefix;
+  const books = config.bookSearch || config.googleSearch;
+  return [
+    `hey 👋 i'm ${config.botName}. just joined and i'm already the most interesting person in here`,
+    '',
+    '*how to use me*',
+    `• put "${config.botName.toLowerCase()}" in your message, @ me, or reply to one of my messages and i'll answer`,
+    `• ask me anything: questions, code, maths, a screenshot of an error${books ? ', or a textbook and i send the pdf if a free legal copy exists' : ''}`,
+    '• i speak english, pidgin and twi, so talk to me how you talk',
+    `• ${p}roast while replying to someone and i cook them`,
+    `• ${p}remember <something> saves an inside joke, ${p}lore shows what i remember`,
+    '',
+    '*if i get too much*',
+    `• ${p}flirt off: no flirting with you`,
+    `• ${p}spicy off: no 18+ stuff with you`,
+    `• ${p}optout: i won't roast you`,
+    '',
+    `${p}help for everything else. course slides? ask ${config.nemesisName}, that's its whole personality`,
+  ].join('\n');
+}
+
 /** What the model is told it can look up, depending on configuration. */
 function searchSection() {
   if (config.googleSearch) {
@@ -125,7 +152,7 @@ const LINK_INTENT =
 const SLIDES_INTENT = /\b(slides?|ppts?|powerpoints?|lecture (notes|materials?|slides?)|course (materials?|notes)|sakai (files?|resources?|uploads?))\b/i;
 const WEB_EXPLICIT = /\b(online|internet|web|google|youtube)\b/i;
 
-/** Course slides / lecture material: AssignmentDey's job, not a web search. */
+/** Course slides / lecture material: Steeze Smartbot's job, not a web search. */
 export function wantsCourseSlides(text) {
   const t = String(text ?? '');
   return SLIDES_INTENT.test(t) && !WEB_EXPLICIT.test(t);

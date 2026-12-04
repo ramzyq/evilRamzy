@@ -2,8 +2,8 @@
  * When is the bot allowed to talk? Rate limits for people, and probability +
  * cooldown gates for uninvited butt-ins and nemesis clap-backs.
  *
- * The nemesis cap matters: AssignmentDey answers anyone who replies to it, and
- * this bot replies to AssignmentDey, so without a hard cap the two would argue
+ * The nemesis cap matters: Steeze Smartbot answers anyone who replies to it, and
+ * this bot replies to Steeze Smartbot, so without a hard cap the two would argue
  * forever and burn both API budgets.
  */
 import { config } from './config.js';

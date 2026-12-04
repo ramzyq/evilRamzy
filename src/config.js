@@ -53,7 +53,7 @@ export const config = {
   botAliases: wordList('BOT_ALIASES', botName),
   creatorName: str('CREATOR_NAME'),
 
-  nemesisName: str('NEMESIS_NAME', 'AssignmentDey'),
+  nemesisName: str('NEMESIS_NAME', 'Steeze Smartbot'),
   // The rival bot's number(s) and/or LID digits. Use !whois on one of its
   // messages to find what to put here.
   nemesisNumbers: numberList('NEMESIS_NUMBERS'),

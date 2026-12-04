@@ -278,7 +278,7 @@ test('the turn tells the model a picture is attached', () => {
   assert.match(systemPrompt(), /never bodies, weight, skin/);
 });
 
-test('course slides go to AssignmentDey, not a web search', () => {
+test('course slides go to Steeze Smartbot, not a web search', () => {
   assert.ok(wantsCourseSlides('ramzy abeg send me the DCIT 301 slides'));
   assert.ok(wantsCourseSlides('anyone get the lecture notes for stat 333?'));
   assert.ok(wantsCourseSlides('who get the ppt for yesterday'));
@@ -287,12 +287,12 @@ test('course slides go to AssignmentDey, not a web search', () => {
 
   const direct = buildRequest({ chatJid: 'c5', situation: { kind: 'direct', speaker: 'Kwame', text: 'ramzy send the DCIT 301 slides' } });
   const t = direct.contents[0].parts[0].text;
-  assert.match(t, /course slides\/lecture material: don't search\. point them to AssignmentDey \(\/ask or tag it\)/);
+  assert.match(t, /course slides\/lecture material: don't search\. point them to Steeze Smartbot \(\/ask or tag it\)/);
   assert.ok(!t.includes('search for it and bring it'));
 
   const book = buildRequest({ chatJid: 'c5', situation: { kind: 'direct', speaker: 'Kwame', text: 'ramzy send me the CLRS pdf' }, search: true });
   assert.match(book.contents[0].parts[0].text, /call find_free_books/);
-  assert.match(systemPrompt(), /# course slides -> AssignmentDey's job/);
+  assert.match(systemPrompt(), /# course slides -> Steeze Smartbot's job/);
 });
 
 /** Replace global fetch with a scripted fake for the duration of `fn`. */
@@ -479,4 +479,21 @@ test('sticker stash: dedupe, admin priority, only described stickers offered', a
 test('no double spaces left behind by removed tags', () => {
   assert.deepEqual(parseOutput('you dey panic already? [[react:😂]] dey here').bubbles, ['you dey panic already? dey here']);
   assert.deepEqual(parseOutput('found am [[link:1]] !').bubbles, ['found am!']);
+});
+
+test('group intro: accurate usage, opt-outs, rival named Steeze Smartbot; !intro is admin-only', async () => {
+  const { introMessage } = await import('../src/persona.js');
+  const intro = introMessage();
+  for (const needle of ['evilramzy', '!roast', '!remember', '!flirt off', '!spicy off', '!optout', '!help', 'Steeze Smartbot', 'english, pidgin and twi']) {
+    assert.ok(intro.includes(needle), `intro should mention ${needle}`);
+  }
+  assert.ok(!/AssignmentDey/.test(intro + systemPrompt()));
+
+  const base = { chatJid: '5@g.us', senderIds: ['1'], msg: { message: {} } };
+  assert.equal(commands.handle({ ...base, isAdmin: false, text: '!intro' }), null);
+  assert.deepEqual(commands.handle({ ...base, isAdmin: true, text: '!intro' }), { intro: true });
+
+  assert.equal(store.wasIntroduced('5@g.us'), false);
+  store.markIntroduced('5@g.us');
+  assert.equal(store.wasIntroduced('5@g.us'), true);
 });

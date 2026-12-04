@@ -1,5 +1,5 @@
 /**
- * "!" commands. A different prefix from AssignmentDey's "/" on purpose, so a
+ * "!" commands. A different prefix from Steeze Smartbot's "/" on purpose, so a
  * single "/help" never sets off both bots at once.
  *
  * handle() returns a string to send, an action object for index.js
@@ -54,6 +54,7 @@ function helpText(isAdmin) {
       `${p()}off / ${p()}on - shut me up / let me loose here`,
       `${p()}mute / ${p()}unmute - reply to or @ someone`,
       `${p()}status - usage and settings`,
+      `${p()}intro - post my intro in this group again`,
     );
   }
   return lines.join('\n');
@@ -167,6 +168,10 @@ export function handle({ msg, chatJid, text, isAdmin, senderIds }) {
       store.setGroup(chatJid, { spicy: v });
       return v ? '18+ back on in here 🌶️' : 'okay, keeping this group clean';
     }
+
+    case 'intro':
+      if (!inGroup) return 'use this inside a group';
+      return { intro: true };
 
     case 'off':
       if (!inGroup) return 'use this inside a group';

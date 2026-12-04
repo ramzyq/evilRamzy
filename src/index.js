@@ -11,7 +11,7 @@ import { describeSticker, nameFor, recentLinesBy, remember, think } from './brai
 import * as commands from './commands.js';
 import { fetchPdf, looksLikePdf } from './files.js';
 import { flush as flushMemory } from './memory.js';
-import { wantsCourseSlides, wantsLink } from './persona.js';
+import { introMessage, wantsCourseSlides, wantsLink } from './persona.js';
 import { asksGroup, createPolicy } from './policy.js';
 import { addSticker, markUsed, startDescriber, stickerFile } from './stickers.js';
 import { store } from './store.js';
@@ -50,13 +50,16 @@ const FAILURE_LINES = {
 const ASKED_KINDS = ['direct', 'dm', 'roast', 'find'];
 
 const policy = createPolicy();
-const whatsapp = createWhatsApp({ onMessage });
+const whatsapp = createWhatsApp({ onMessage, onJoinedGroup });
 
 function isNemesis(msg, ids) {
   if (ids.some((d) => config.nemesisNumbers.includes(d))) return true;
-  // Fallback when no IDs are configured: match the display name.
-  return !config.nemesisNumbers.length &&
-    String(msg.pushName ?? '').trim().toLowerCase() === config.nemesisName.toLowerCase();
+  // Fallback when no IDs are configured: match the display name, ignoring
+  // case, spaces, emoji and punctuation ("Steeze SmartBot 🤖" counts).
+  if (config.nemesisNumbers.length) return false;
+  const squash = (s) => String(s ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  const want = squash(config.nemesisName);
+  return Boolean(want) && squash(msg.pushName).includes(want);
 }
 
 function authorName(chatJid, participantJid) {
@@ -72,7 +75,7 @@ function addressesBot(msg, text) {
   if (mentionedJids(msg).some((j) => mine.includes(jidDigits(j)))) return true;
   const ctx = contextInfoOf(msg);
   if (ctx?.quotedMessage && mine.includes(jidDigits(ctx.participant))) return true;
-  // "/ramzy" and friends are AssignmentDey's commands, not someone calling us.
+  // "/ramzy" and friends are Steeze Smartbot's commands, not someone calling us.
   if (/^\s*\//.test(text)) return false;
   return callsBotByName(text, config.botAliases);
 }
@@ -207,6 +210,7 @@ async function onMessage(msg) {
       await whatsapp.reply(chatJid, result, { quoted: msg, typing: false });
       return;
     }
+    if (result.intro) await introduce(chatJid, { force: true });
     if (result.roast) await handleRoast({ msg, chatJid, ids, isAdmin, speaker, text, targetJid: result.roast.targetJid });
     if (result.find) {
       const g = gate(ids, speaker, isAdmin);
@@ -241,7 +245,7 @@ async function onMessage(msg) {
       situation: { ...base, kind: inGroup ? 'direct' : 'dm' },
       withImages: imageAttached,
       // The model only searches when the message calls for it. Course slides
-      // go to AssignmentDey, so no search tool for those.
+      // go to Steeze Smartbot, so no search tool for those.
       search: !wantsCourseSlides(text),
     });
     return;
@@ -294,6 +298,22 @@ async function handleRoast({ msg, chatJid, ids, isAdmin, speaker, text, targetJi
     },
     mention: { jid: targetJid, digits: targetDigits },
   });
+}
+
+/** Post the intro once per group (or again on !intro). */
+async function introduce(chatJid, { force = false } = {}) {
+  if (!force && store.wasIntroduced(chatJid)) return;
+  if (!force) await sleep(randomBetween(3000, 7000)); // a person doesn't reply the instant they're added
+  const text = introMessage();
+  const sent = await whatsapp.reply(chatJid, text);
+  if (sent) {
+    store.markIntroduced(chatJid);
+    remember(chatJid, 'You', text, whatsapp.botNumbers());
+  }
+}
+
+async function onJoinedGroup(chatJid) {
+  await introduce(chatJid);
 }
 
 async function collectSticker(msg, fromAdmin) {

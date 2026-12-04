@@ -14,6 +14,7 @@ const DEFAULTS = {
   optedOut: [], // identifier digits the bot will not roast or flirt with
   noSpicy: [], // identifier digits that opted out of 18+ content (it's on by default)
   noFlirt: [], // identifier digits that opted out of flirting entirely
+  introduced: [], // group JIDs the bot has already introduced itself in
   usage: { month: monthKey(), tokens: 0, requests: 0 },
 };
 
@@ -58,6 +59,13 @@ export const store = {
   spicyOptedOut: (ids) => ids.some((d) => state.noSpicy.includes(d)),
   flirtOptedOut: (ids) => ids.some((d) => state.noFlirt.includes(d)),
   groupSpicy: (jid) => group(jid).spicy !== false,
+  wasIntroduced: (jid) => state.introduced.includes(jid),
+  markIntroduced(jid) {
+    if (!state.introduced.includes(jid)) {
+      state.introduced.push(jid);
+      save();
+    }
+  },
 
   setListMembership(list, ids, member) {
     const set = new Set(state[list]);

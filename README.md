@@ -1,11 +1,12 @@
 # evilRamzy 😈
 
-A WhatsApp group member who happens to be a bot. It roasts, flirts (18+ by default), jokes, finds links and textbooks, remembers inside jokes, and texts like a person: lowercase, short bursts, reactions, typos-allowed energy. It speaks English, Ghanaian Pidgin and Twi, matching however you talk to it. It's the sworn enemy of **AssignmentDey**.
+A WhatsApp group member who happens to be a bot. It roasts, flirts (18+ by default), jokes, finds links and textbooks, remembers inside jokes, and texts like a person: lowercase, short bursts, reactions, typos-allowed energy. It speaks English, Ghanaian Pidgin and Twi, matching however you talk to it. It's the sworn enemy of **Steeze Smartbot**.
 
 ## How it behaves
 
 | Situation | What happens |
 |---|---|
+| It's added to a group | It posts a short intro: who it is, how to call it, what it can do, and how to opt out of flirting, 18+ or roasts. Admins can repost it with `!intro`. |
 | You type its name ("evilRamzy" or "evilramzy", any case), @mention it, or reply to one of its messages | It answers in whatever mood fits: roast, flirt, joke, or rude-but-correct help |
 | You send it a picture or sticker, or reply to one and tag it | It actually looks at it: roasts the fit, laughs at the meme, matches the sticker energy, or reads a screenshot of code / an error / a question and answers it |
 | Someone posts a meme or pic in the group | It reacts uninvited more often than to text (3× the usual butt-in chance) |
@@ -13,7 +14,7 @@ A WhatsApp group member who happens to be a bot. It roasts, flirts (18+ by defau
 | You ask it casually for a textbook or book ("abeg calculus vol 1 pdf") | It searches free legal sources itself and sends the link, plus the PDF as a file when there is one (up to 100 MB). No command needed. |
 | Someone asks the *group* "anyone get the slides?" | It often jumps in with the link, even untagged |
 | Normal group chatter | Sometimes it butts in uninvited. When it has nothing funny to say, it stays quiet. |
-| AssignmentDey posts | Sometimes it claps back, mocks the reply, or gives "the real answer". It never changes AssignmentDey's deadlines or class times. |
+| Steeze Smartbot posts | Sometimes it claps back, mocks the reply, or gives "the real answer". It never changes Steeze Smartbot's deadlines or class times. |
 | Someone is genuinely upset | It drops the act and is kind |
 
 ## Texting like a person
@@ -63,21 +64,21 @@ The bot builds its own sticker stash:
 
 ## Chaos levels (per group, `!chaos 0-3`)
 
-| Level | Butt-in chance / cooldown | Clap-backs at AssignmentDey |
+| Level | Butt-in chance / cooldown | Clap-backs at Steeze Smartbot |
 |---|---|---|
 | 0 Chilled | never (also no uninvited link drops) | never |
 | 1 Mischievous | 2% / 45 min | 20%, max 2 per hour |
 | 2 Troublemaker | 5% / 20 min | 40%, max 3 per hour |
 | 3 Unhinged | 10% / 8 min | 70%, max 5 per hour |
 
-The hourly cap matters. AssignmentDey answers anything that replies to it, so without a cap the two bots would argue forever and burn both API budgets.
+The hourly cap matters. Steeze Smartbot answers anything that replies to it, so without a cap the two bots would argue forever and burn both API budgets.
 
 ## Commands (prefix `!`, so `/help` doesn't trigger both bots)
 
 You don't need any of these to talk to it.
 
 Everyone: `!help`, `!roast` (reply to someone), `!find`, `!book`, `!remember`, `!lore`, `!spicy on/off`, `!flirt on/off`, `!optout` / `!optin` (being roasted), `!id`, `!whois`
-Admins: `!chaos 0-3`, `!spicymode on/off`, `!forget <n>`, `!off`, `!on`, `!mute`, `!unmute`, `!status`
+Admins: `!chaos 0-3`, `!spicymode on/off`, `!forget <n>`, `!intro`, `!off`, `!on`, `!mute`, `!unmute`, `!status`
 
 ## Setup
 
@@ -85,7 +86,7 @@ Admins: `!chaos 0-3`, `!spicymode on/off`, `!forget <n>`, `!off`, `!on`, `!mute`
 2. `cp .env.example .env`, then fill in `GEMINI_API_KEY` (free at aistudio.google.com) and `ADMIN_NUMBERS`. The default model is `gemini-3.5-flash`, falling back to `gemini-3.5-flash-lite` when it's overloaded or rate-limited.
 3. `npm install && npm start`, then scan the QR in the terminal from the bot phone (Linked devices).
 4. Give the bot's WhatsApp account a normal name and profile picture; that does a lot for the "real person" effect.
-5. Add it to your group. Reply to one of AssignmentDey's messages with `!whois`, put the digits in `NEMESIS_NUMBERS`, and restart.
+5. Add it to your group. Reply to one of Steeze Smartbot's messages with `!whois`, put the digits in `NEMESIS_NUMBERS`, and restart.
 
 With Docker: `docker build -t evilramzy . && docker run -it --env-file .env -v evilramzy_data:/data evilramzy`
 

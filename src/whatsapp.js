@@ -30,9 +30,14 @@ const PAIRING_REFRESH_MS = 120_000;
 
 let resetAuthPending = process.env.RESET_AUTH === 'true';
 
-export function createWhatsApp({ onMessage }) {
+// Group events in the first seconds after connecting are WhatsApp syncing
+// groups the bot is already in, not new invitations.
+const JOIN_SETTLE_MS = 20_000;
+
+export function createWhatsApp({ onMessage, onJoinedGroup }) {
   let sock = null;
   let connected = false;
+  let connectedAt = 0;
   let attempts = 0;
   let lastPairingAt = 0;
 
@@ -91,6 +96,7 @@ export function createWhatsApp({ onMessage }) {
 
       if (connection === 'open') {
         connected = true;
+        connectedAt = Date.now();
         attempts = 0;
         logger.info({ me: jidDigits(sock?.user?.id) }, 'whatsapp connected');
         return;
@@ -115,6 +121,27 @@ export function createWhatsApp({ onMessage }) {
       const backoff = Math.min(2 ** attempts * 1000, MAX_BACKOFF_MS);
       logger.warn({ code, attempts, backoff }, 'connection closed, reconnecting');
       reconnectLater(backoff);
+    });
+
+    const joined = (groupJid, how) => {
+      if (!onJoinedGroup || !groupJid?.endsWith('@g.us')) return;
+      if (!connected || Date.now() - connectedAt < JOIN_SETTLE_MS) return;
+      logger.info({ groupJid, how }, 'added to a group');
+      Promise.resolve(onJoinedGroup(groupJid)).catch((err) => logger.error({ err: err.message }, 'join handler failed'));
+    };
+
+    // Added to a brand-new group, or joined via invite link.
+    sock.ev.on('groups.upsert', (groups) => {
+      for (const g of groups ?? []) joined(g.id, 'groups.upsert');
+    });
+
+    // Added to an existing group by an admin. Participants are JID strings in
+    // older Baileys and objects in newer ones.
+    sock.ev.on('group-participants.update', ({ id, participants, action }) => {
+      if (action !== 'add') return;
+      const mine = botNumbers();
+      const added = (participants ?? []).map((p) => (typeof p === 'string' ? p : p?.id || p?.phoneNumber || ''));
+      if (added.some((jid) => mine.includes(jidDigits(jid)))) joined(id, 'participants.add');
     });
 
     sock.ev.on('messages.upsert', async ({ type, messages }) => {
