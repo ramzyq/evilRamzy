@@ -95,6 +95,45 @@ export function stickerFile(id) {
   }
 }
 
+// --- Editing (used by the local labelling page) --------------------------------
+
+/** Every sticker, for the labelling page. */
+export function listStickers() {
+  return db.items.map(({ id, desc, animated, fromAdmin, uses, addedAt, labelledByHand }) => ({
+    id, desc, animated, fromAdmin, uses, addedAt, labelledByHand: Boolean(labelledByHand),
+  }));
+}
+
+/** Absolute path of a sticker's image, or null if there's no such sticker. */
+export function stickerPath(id) {
+  const item = db.items.find((s) => s.id === id);
+  return item ? fileOf(item) : null;
+}
+
+/** Replace a label. A hand-written label also makes the sticker a favourite. */
+export function relabelSticker(id, desc) {
+  const item = db.items.find((s) => s.id === id);
+  const clean = String(desc ?? '').replace(/\s+/g, ' ').trim().slice(0, 160);
+  if (!item || !clean) return null;
+  item.desc = clean;
+  item.fails = 0;
+  item.fromAdmin = true;
+  item.labelledByHand = true;
+  save();
+  logger.info({ id, desc: clean }, 'sticker relabelled by hand');
+  return item;
+}
+
+export function removeSticker(id) {
+  const item = db.items.find((s) => s.id === id);
+  if (!item) return false;
+  db.items = db.items.filter((s) => s !== item);
+  fs.rm(fileOf(item), { force: true }, () => {});
+  save();
+  logger.info({ id }, 'sticker deleted by hand');
+  return true;
+}
+
 export function markUsed(id) {
   const item = db.items.find((s) => s.id === id);
   if (item) {

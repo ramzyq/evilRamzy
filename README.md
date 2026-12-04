@@ -61,6 +61,7 @@ The bot builds its own sticker stash:
 - The model sees a menu of 25 described stickers and sends one when it fits, roughly 1 in 5 replies, sometimes as the whole reply.
 - **Hand-picking:** stickers an admin sends to the bot's DM are saved as favourites. They're described first, offered more often, and never evicted. The bot reacts 🔥 to confirm and doesn't chat back. (Your number must be in `ADMIN_NUMBERS` for this.)
 - `!status` shows how many are saved and ready.
+- **Label them yourself:** while the bot runs, open http://localhost:3939 on the same computer. You'll see every sticker with its number and label. Edit a label and Save (or Ctrl+Enter), or Delete ones you don't want. Changes apply instantly. Hand-written labels are marked "yours" and the bot treats those stickers as favourites. The page only answers on this computer (`ADMIN_PORT`, 0 = off).
 
 ## Chaos levels (per group, `!chaos 0-3`)
 

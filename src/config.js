@@ -103,6 +103,9 @@ export const config = {
     ? str('REPLY_DELAYS', 'fast').toLowerCase()
     : 'fast',
 
+  // Local sticker labelling page (http://localhost:<port>). 0 turns it off.
+  adminPort: int('ADMIN_PORT', 3939),
+
   logLevel: str('LOG_LEVEL', 'info'),
 };
 

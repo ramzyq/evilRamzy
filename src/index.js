@@ -10,6 +10,7 @@ import { createWhatsApp } from './whatsapp.js';
 import { describeSticker, nameFor, recentLinesBy, remember, think } from './brain.js';
 import * as commands from './commands.js';
 import { fetchPdf, looksLikePdf } from './files.js';
+import { startAdminServer } from './admin.js';
 import { acquireLock, releaseLock } from './lock.js';
 import { bubbleGapMs, noticeMs } from './pacing.js';
 import { flush as flushMemory } from './memory.js';
@@ -341,6 +342,7 @@ async function main() {
   for (const problem of configProblems()) logger.warn(problem);
   await whatsapp.connect();
   startDescriber(describeSticker);
+  startAdminServer();
   const stop = (signal) => {
     logger.info({ signal }, 'shutting down');
     flushMemory();

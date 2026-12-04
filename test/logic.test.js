@@ -588,3 +588,50 @@ test('reply pacing: off = no pauses, fast = short, natural = realistic', async (
     config.replyDelays = saved;
   }
 });
+
+test('sticker labelling page: localhost only, relabel and delete work, other hosts refused', async () => {
+  stickers._reset();
+  const webp = Buffer.from('RIFF....WEBPVP8 fake');
+  const a = stickers.addSticker({ sha: 'page-a', buffer: webp });
+  const b = stickers.addSticker({ sha: 'page-b', buffer: webp });
+  const { handler } = await import('../src/admin.js');
+  const http = await import('node:http');
+  const server = http.createServer(handler);
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const page = await fetch(`${base}/`);
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /evilRamzy stickers/);
+
+    const list = await (await fetch(`${base}/api/stickers`)).json();
+    assert.deepEqual(list.stickers.map((s) => s.id), [a.id, b.id]);
+
+    const img = await fetch(`${base}/img/${a.id}.webp`);
+    assert.equal(img.headers.get('content-type'), 'image/webp');
+    assert.ok(Buffer.from(await img.arrayBuffer()).equals(webp));
+
+    const relabel = await fetch(`${base}/api/stickers/${a.id}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ desc: '  side-eye dog,   for lies ' }),
+    });
+    assert.deepEqual(await relabel.json(), { ok: true, desc: 'side-eye dog, for lies' });
+    const edited = stickers.listStickers().find((s) => s.id === a.id);
+    assert.equal(edited.labelledByHand, true);
+    assert.equal(edited.fromAdmin, true);
+
+    // Forms from other websites can't change anything: JSON only.
+    const form = await fetch(`${base}/api/stickers/${a.id}`, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: '{"desc":"x"}' });
+    assert.equal(form.status, 415);
+
+    assert.equal((await fetch(`${base}/api/stickers/${b.id}`, { method: 'DELETE' })).status, 200);
+    assert.deepEqual(stickers.listStickers().map((s) => s.id), [a.id]);
+
+    // DNS-rebinding style request with a foreign Host header is refused.
+    const foreign = await new Promise((resolve) => {
+      http.get({ host: '127.0.0.1', port: server.address().port, path: '/api/stickers', headers: { host: 'evil.example' } }, (res) => resolve(res.statusCode));
+    });
+    assert.equal(foreign, 403);
+  } finally {
+    server.close();
+  }
+});
