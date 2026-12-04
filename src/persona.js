@@ -152,6 +152,7 @@ export function introMessage() {
     `• put "${config.botName.toLowerCase()}" in your message, @ me, or reply to one of my messages and i'll answer`,
     `• ask me anything: questions, code, maths, a screenshot of an error${books ? ', or a textbook and i send the pdf if a free legal copy exists' : ''}`,
     `• ${p}explain <topic> for a proper step-by-step explanation, no jokes. or reply to a message or picture with ${p}explain`,
+    `• ${p}generate makes files: "${p}generate 20-question quiz on DNS as pdf", or send/reply to slides, a pdf or a doc with "${p}generate summary notes as docx". quizzes, notes, slides, flashcards, exam questions, anything`,
     '• i speak english, pidgin and twi, so talk to me how you talk',
     ...(config.dmEnabled ? [] : ["• i only talk in groups, i don't reply to DMs"]),
     `• ${p}roast while replying to someone and i cook them`,

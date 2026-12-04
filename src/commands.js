@@ -10,10 +10,10 @@ import { addLore, forgetLore, loreFor } from './memory.js';
 import { CHAOS } from './policy.js';
 import { stickerCounts } from './stickers.js';
 import { store } from './store.js';
-import { hasImage, isGroupJid, jidDigits, mentionedJids, quotedInfoOf } from './util.js';
+import { hasImage, isGroupJid, jidDigits, mentionedJids, quotedInfoOf, unwrapMessage } from './util.js';
 
 const PUBLIC = new Set([
-  'help', 'explain', 'roast', 'find', 'book', 'spicy', 'flirt', 'optout', 'optin', 'remember', 'lore', 'id', 'whois',
+  'help', 'explain', 'generate', 'gen', 'make', 'roast', 'find', 'book', 'spicy', 'flirt', 'optout', 'optin', 'remember', 'lore', 'id', 'whois',
 ]);
 
 const CHAOS_LABELS = {
@@ -44,6 +44,7 @@ function helpText(isAdmin) {
     `just talk to me lol. tag me, reply me, or call my name. ask for anything, links and books too`,
     '',
     `${p()}explain <anything> - proper step-by-step explanation (or reply to a message / picture with it)`,
+    `${p()}generate <what> - quiz, notes, slides, flashcards, exam questions or anything else, as pdf / docx / pptx. from a topic, or send/reply to a pdf, slides, doc or picture`,
     `${p()}roast - reply someone's message (or @ them) and i cook them`,
     `${p()}find <anything> / ${p()}book <title> - if you like commands`,
     `${p()}remember <thing> - save an inside joke`,
@@ -100,6 +101,27 @@ export function handle({ msg, chatJid, text, isAdmin, senderIds }) {
       const target = targetOf(msg);
       if (!target) return `roast who? reply their message or @ them. i'm chaotic not psychic`;
       return { roast: { targetJid: target } };
+    }
+
+    case 'generate':
+    case 'gen':
+    case 'make': {
+      // A request ("20-question quiz as pdf"), a source (file / picture, on this
+      // message or the one replied to), or both.
+      const quoted = quotedInfoOf(msg);
+      const hasFile = Boolean(unwrapMessage(msg?.message)?.documentMessage || quoted?.unwrapped?.documentMessage);
+      if (!rest && !hasFile && !hasImage(msg) && !quoted?.hasImage) {
+        return [
+          'what should i make? examples:',
+          `${p()}generate 20-question quiz on SQL joins as pdf`,
+          `${p()}generate summary notes as docx  (send it with a pdf / slides / doc, or reply to one)`,
+          `${p()}generate slides on cloud computing`,
+          `${p()}generate 30 flashcards on photosynthesis`,
+          `${p()}generate 8 exam questions with model answers`,
+          'formats: pdf, docx (word) or pptx (powerpoint)',
+        ].join('\n');
+      }
+      return { generate: { ask: rest } };
     }
 
     case 'explain': {

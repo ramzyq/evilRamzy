@@ -44,7 +44,7 @@ function contextBlock(chatJid) {
  * Sexual content is loosened unless this person opted out; Google still
  * enforces its own non-configurable limits on top.
  */
-function safetySettings(spicy) {
+export function safetySettings(spicy) {
   return [
     { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_ONLY_HIGH' },
     { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_MEDIUM_AND_ABOVE' },
@@ -158,7 +158,7 @@ function downgradeThinking(model) {
   return true;
 }
 
-function generationConfigFor(model) {
+export function generationConfigFor(model) {
   const generationConfig = {
     temperature: config.gemini.temperature,
     maxOutputTokens: config.gemini.maxOutputTokens,
@@ -324,11 +324,11 @@ export function chooseBookLinks(results, linkRefs) {
  * { error: { status, message, retryable } }. A 400 caused by the thinking
  * setting is retried here with the next mode.
  */
-async function callModel(model, makeBody, signal) {
+async function callModel(model, makeBody, signal, timeoutMs = config.gemini.timeoutMs) {
   for (;;) {
     let resp;
     try {
-      const timeout = AbortSignal.timeout(config.gemini.timeoutMs);
+      const timeout = AbortSignal.timeout(timeoutMs);
       resp = await fetch(`${API_ROOT}/${encodeURIComponent(model)}:generateContent`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-goog-api-key': config.gemini.apiKey },
@@ -386,8 +386,15 @@ export function _resetModelHealth() {
  * Ask the first model; if it fails, or hasn't answered within hedgeMs, ask
  * the second one too and take whichever answers first. The slower request
  * is cancelled. Errors only come back when no model could answer.
+ *
+ * Long jobs (document generation) pass a bigger timeoutMs, a hedgeMs that
+ * effectively disables racing, and slowIsFine so a long answer doesn't mark
+ * the model as unhealthy.
  */
-async function callWithFallback(makeBody) {
+export async function callWithFallback(
+  makeBody,
+  { timeoutMs = config.gemini.timeoutMs, hedgeMs = config.gemini.hedgeMs, slowIsFine = false } = {},
+) {
   const [first, second] = modelOrder();
 
   return new Promise((resolve) => {
@@ -415,12 +422,12 @@ async function callWithFallback(makeBody) {
       const racer = { model, ctrl: new AbortController(), settled: false };
       racers.push(racer);
       const t0 = Date.now();
-      callModel(model, makeBody, racer.ctrl.signal).then((result) => {
+      callModel(model, makeBody, racer.ctrl.signal, timeoutMs).then((result) => {
         racer.settled = true;
         running -= 1;
         if (done) return;
         if (result.data) {
-          noteResult(model, { ok: true, ms: Date.now() - t0 });
+          noteResult(model, { ok: true, ms: slowIsFine ? 0 : Date.now() - t0 });
           if (model !== config.gemini.model) logger.info({ model, ms: Date.now() - t0 }, 'answered by the other model');
           finish({ data: result.data }, model);
           return;
@@ -443,14 +450,14 @@ async function callWithFallback(makeBody) {
           logger.info({ slow: first, also: second }, 'first model is slow, asking the other one too');
           secondStarted = true;
           start(second);
-        }, config.gemini.hedgeMs)
+        }, hedgeMs)
       : null;
 
     start(first);
   });
 }
 
-function reasonFor(status) {
+export function reasonFor(status) {
   if (status === 429) return 'quota';
   if (status === 'timeout') return 'timeout';
   if (status === 503 || status === 'network') return 'quota'; // "too many people at once" fits both

@@ -11,6 +11,10 @@ import { describeSticker, explain, nameFor, pickSticker, recentLinesBy, remember
 import * as commands from './commands.js';
 import { fetchPdf, looksLikePdf } from './files.js';
 import { startAdminServer } from './admin.js';
+import { extractSource } from './generator/extract.js';
+import { generateDocument } from './generator/generate.js';
+import { renderDocument } from './generator/render.js';
+import { parseRequest } from './generator/request.js';
 import { acquireLock, releaseLock } from './lock.js';
 import { bubbleGapMs, noticeMs } from './pacing.js';
 import { enforceRetention, flush as flushMemory } from './memory.js';
@@ -240,6 +244,11 @@ async function onMessage(msg) {
       return;
     }
     if (result.intro) await introduce(chatJid, { force: true });
+    if (result.generate) {
+      const g = gate(ids, speaker, isAdmin);
+      if (g === 'warn') await whatsapp.reply(chatJid, pick(RATE_LIMIT_LINES), { quoted: msg });
+      if (g === 'ok') await handleGenerate({ msg, chatJid, ask: result.generate.ask, imageAttached, userKey: ids[0] ?? speaker });
+    }
     if (result.explain) {
       const g = gate(ids, speaker, isAdmin);
       if (g === 'warn') await whatsapp.reply(chatJid, pick(RATE_LIMIT_LINES), { quoted: msg });
@@ -333,6 +342,81 @@ async function handleRoast({ msg, chatJid, ids, isAdmin, speaker, text, targetJi
     },
     mention: { jid: targetJid, digits: targetDigits },
   });
+}
+
+// --- !generate ---------------------------------------------------------------
+
+const GENERATE_ERRORS = {
+  too_big: 'that file is too big for me (max ~15 MB). send a smaller one or split it',
+  legacy: "that's an old .ppt/.doc file. save it as .pptx/.docx or pdf and send again",
+  unsupported: 'i can read pdf, powerpoint (.pptx), word (.docx), text files and pictures',
+  empty: "couldn't find any text in that file. if it's scanned, send it as a pdf or pictures",
+  unreadable: "couldn't open that file, it might be damaged. try exporting it as pdf",
+  download: "couldn't download the file from whatsapp, send it again",
+  too_long: 'that came out too long. ask for fewer questions/slides, or split the material',
+  bad_output: 'the generation came out broken, try again (maybe with a simpler request)',
+  busy: "i'm already making something for you, wait for that one first",
+  cap: FAILURE_LINES.cap,
+  quota: 'too many requests right now. try again in a minute',
+  timeout: 'that took too long. try a smaller request',
+  blocked: "can't make that one",
+};
+
+const KIND_NAMES = { quiz: 'quiz', exam: 'exam questions', flashcards: 'flashcards', notes: 'notes', slides: 'slides', custom: 'document' };
+const generating = new Set(); // one job per person at a time
+
+/**
+ * !generate: read the source (file / picture on this message or the one
+ * replied to, or just the topic), generate structured content, render it
+ * as pdf / docx / pptx and send it back as a document.
+ */
+async function handleGenerate({ msg, chatJid, ask, imageAttached, userKey }) {
+  if (generating.has(userKey)) {
+    await whatsapp.reply(chatJid, GENERATE_ERRORS.busy, { quoted: msg, typing: false });
+    return;
+  }
+  generating.add(userKey);
+  const fail = (reason) => whatsapp.reply(chatJid, GENERATE_ERRORS[reason] ?? 'something went wrong, try again', { quoted: msg, typing: false });
+  try {
+    // Source material: a document, else a picture, else none (topic only).
+    let sourceParts = [];
+    let sourceLabel = '';
+    const file = await whatsapp.downloadDocument(msg);
+    if (file?.error) return void (await fail(file.error));
+    if (file) {
+      const src = await extractSource(file);
+      if (src.error) return void (await fail(src.error));
+      sourceParts = src.parts;
+      sourceLabel = src.label;
+    } else if (imageAttached) {
+      const images = await whatsapp.extractImages(msg);
+      sourceParts = images.map((img) => ({ inlineData: { mimeType: img.mimeType, data: img.base64 } }));
+      if (sourceParts.length) sourceLabel = 'your picture';
+    }
+
+    const request = parseRequest(ask || (sourceParts.length ? 'summary notes' : ''));
+    if (!sourceParts.length && !ask) return void (await fail('unsupported'));
+
+    await whatsapp.reply(
+      chatJid,
+      `on it: ${KIND_NAMES[request.kind]} as ${request.format}${sourceLabel ? ` from ${sourceLabel}` : ''}. give me a minute ⏳`,
+      { quoted: msg, typing: false },
+    );
+    whatsapp.startTyping(chatJid);
+
+    const started = Date.now();
+    const result = await generateDocument({ request, sourceParts });
+    if (!result.ok) return void (await fail(result.reason));
+    const file2 = await renderDocument(result.doc, request.format);
+    await whatsapp.sendDocument(chatJid, file2, { quoted: msg, caption: result.doc.title });
+    logger.info({ kind: request.kind, format: request.format, bytes: file2.buffer.length, ms: Date.now() - started }, 'generated document');
+    remember(chatJid, 'You', `[sent a ${request.format}: ${result.doc.title}]`, whatsapp.botNumbers());
+  } catch (err) {
+    logger.error({ err: err.message, stack: err.stack }, 'generate failed');
+    await fail('bad_output');
+  } finally {
+    generating.delete(userKey);
+  }
 }
 
 /** !explain: tutor mode, outside the chat persona. One or more messages, no stickers or jokes. */

@@ -845,3 +845,115 @@ test('a book search written out as text is run for real and never sent to the ch
   const followUp = calls[1].body.contents.at(-1).parts[0].text;
   assert.match(followUp, /book search results for "python programming":\n1\. Introduction to Python Programming/);
 });
+
+test('generator: request parsing (kind, format, count) without mistaking sources or course codes', async () => {
+  const { parseRequest } = await import('../src/generator/request.js');
+  const p = (t) => {
+    const r = parseRequest(t);
+    return [r.kind, r.format, r.count];
+  };
+  assert.deepEqual(p('20-question quiz as pdf'), ['quiz', 'pdf', 20]);
+  assert.deepEqual(p('quiz from these slides'), ['quiz', 'pdf', null]); // "slides" is the source here
+  assert.deepEqual(p('summary notes as docx'), ['notes', 'docx', null]);
+  assert.deepEqual(p('make slides on DNS'), ['slides', 'pptx', null]);
+  assert.deepEqual(p('turn this pdf into slides'), ['slides', 'pptx', null]);
+  assert.deepEqual(p('slide deck on cloud computing as pdf'), ['slides', 'pdf', null]);
+  assert.deepEqual(p('10 exam questions with model answers for DCIT 301'), ['exam', 'pdf', 10]);
+  assert.deepEqual(p('30 flashcards on photosynthesis in powerpoint'), ['flashcards', 'pptx', 30]);
+  assert.deepEqual(p('a 2-week revision timetable for DCIT 301 and 305 as word doc'), ['custom', 'docx', null]);
+});
+
+test('generator: files read back (pptx/docx text, pdf/image inline, old formats refused)', async () => {
+  const { renderDocument } = await import('../src/generator/render.js');
+  const { extractSource, pptxText, docxText } = await import('../src/generator/extract.js');
+  const doc = {
+    title: 'Round trip ɛ ɔ', subtitle: '',
+    sections: [
+      { heading: 'Questions', blocks: [{ type: 'question', number: 1, text: 'What is 2+2?', options: ['3', '4'], items: [] }] },
+      { heading: 'Answer key', blocks: [{ type: 'answer', number: 1, text: 'B. 4', explanation: 'Basic sums.', options: [], items: [] }] },
+    ],
+  };
+  const pptx = await renderDocument(doc, 'pptx');
+  const docx = await renderDocument(doc, 'docx');
+  const pdf = await renderDocument(doc, 'pdf');
+  assert.equal(pdf.buffer.subarray(0, 5).toString(), '%PDF-');
+  assert.equal(pptx.fileName, 'Round-trip-ɛ-ɔ.pptx');
+  const slides = await pptxText(pptx.buffer);
+  assert.match(slides, /Round trip ɛ ɔ/);
+  assert.match(slides, /What is 2\+2\?[\s\S]*B\.\s+4/);
+  assert.ok(!/speaker notes: \d+\)/.test(slides)); // slide-number placeholders aren't notes
+  assert.match(await docxText(docx.buffer), /What is 2\+2\?[\s\S]*Answer key[\s\S]*B\. 4[\s\S]*Basic sums\./);
+
+  const fromPptx = await extractSource({ buffer: pptx.buffer, mimetype: pptx.mimetype, fileName: 'deck.pptx' });
+  assert.match(fromPptx.parts[0].text, /^source document "deck\.pptx":/);
+  const fromPdf = await extractSource({ buffer: pdf.buffer, mimetype: 'application/pdf', fileName: 'x.pdf' });
+  assert.equal(fromPdf.parts[0].inlineData.mimeType, 'application/pdf');
+  assert.equal((await extractSource({ buffer: Buffer.from('x'), mimetype: 'application/msword', fileName: 'old.doc' })).error, 'legacy');
+  assert.equal((await extractSource({ buffer: Buffer.alloc(16 * 1024 * 1024), mimetype: 'application/pdf', fileName: 'big.pdf' })).error, 'too_big');
+});
+
+test('generator: strict per-kind output -> answer key built from the questions; broken questions dropped; runaway retried', async () => {
+  const { generateDocument, tokenBudget, cleanDocument, toDocument, SCHEMAS } = await import('../src/generator/generate.js');
+  const { renderDocument } = await import('../src/generator/render.js');
+
+  // Quiz schema requires options, correct_option and explanation.
+  assert.deepEqual(SCHEMAS.quiz.properties.questions.items.required, ['question', 'options', 'correct_option', 'explanation']);
+
+  const quizJson = JSON.stringify({
+    title: 'TCP vs UDP',
+    questions: [
+      { question: 'Which is connectionless?', options: ['A. TCP', 'B. UDP'], correct_option: 2, explanation: 'No handshake.' },
+      { question: 'UDP guarantees ordering.', options: ['True', 'False'], correct_option: 2, explanation: 'No sequence numbers.' },
+      { question: 'Missing options', options: [], correct_option: 1, explanation: 'x' }, // dropped
+      { question: 'Bad answer index', options: ['a', 'b'], correct_option: 7, explanation: 'x' }, // dropped
+    ],
+  });
+  const request = { kind: 'quiz', format: 'pdf', count: 2, ask: '2-question quiz on TCP vs UDP' };
+  const truncated = { status: 200, body: { candidates: [{ content: { parts: [{ text: '{"title":"loop","questions":[{"question":"' }] }, finishReason: 'MAX_TOKENS' }] } };
+  const { result, calls } = await withFakeFetch([truncated, okReply(quizJson)], () => generateDocument({ request, sourceParts: [] }));
+  assert.equal(result.ok, true);
+  assert.equal(calls.length, 2); // retried after the runaway output
+  const gc = calls[0].body.generationConfig;
+  assert.equal(gc.responseMimeType, 'application/json');
+  assert.deepEqual(gc.responseSchema, SCHEMAS.quiz);
+  assert.equal(gc.maxOutputTokens, tokenBudget('quiz', 2));
+  assert.ok(calls[1].body.generationConfig.temperature < gc.temperature);
+  assert.match(calls[0].body.contents[0].parts.at(-1).text, /exactly 2 questions[\s\S]*MUST have its options/);
+
+  const [questions, key] = result.doc.sections;
+  assert.equal(questions.heading, 'Questions');
+  assert.deepEqual(questions.blocks.map((b) => b.options), [['TCP', 'UDP'], ['True', 'False']]); // "A." prefixes stripped
+  assert.equal(key.heading, 'Answer key');
+  assert.deepEqual(key.blocks.map((b) => [b.text, b.explanation]), [['B. UDP', 'No handshake.'], ['B. False', 'No sequence numbers.']]);
+
+  // Too few usable questions -> not accepted (so it gets retried).
+  assert.equal(toDocument('quiz', JSON.parse(quizJson), 10), null);
+
+  // Other kinds map into the same document shape.
+  const exam = toDocument('exam', { title: 'OS', instructions: 'Answer all.', questions: [{ question: 'Explain paging.', marks: 10, model_answer: 'Paging is...', marking_points: ['pages', 'frames'] }] }, 1);
+  assert.deepEqual(exam.sections.map((s) => s.heading), ['Instructions', 'Questions', 'Model answers']);
+  assert.equal(exam.subtitle, '1 questions · 10 marks');
+  assert.match(exam.sections[2].blocks[0].explanation, /Marking points: pages; frames/);
+  const cards = toDocument('flashcards', { title: 'Bio', cards: [{ front: 'ATP?', back: 'Energy currency.' }] }, 1);
+  assert.equal(cards.sections[0].blocks[0].type, 'flashcard');
+  const deck = toDocument('slides', { title: 'DNS', slides: [{ title: 'Intro', bullets: ['names to IPs'], speaker_notes: 'say hi' }] }, 1);
+  assert.deepEqual(deck.sections[0].blocks.map((b) => b.type), ['bullets', 'paragraph']);
+
+  for (const fmt of ['pdf', 'docx', 'pptx']) {
+    const file = await renderDocument(result.doc, fmt);
+    assert.ok(file.buffer.length > 1000, fmt);
+    assert.equal(file.fileName, `TCP-vs-UDP.${fmt}`);
+  }
+  assert.equal(cleanDocument({}).title, 'Study material');
+  assert.ok(tokenBudget('quiz', 100) <= 14000);
+});
+
+test('!generate command: needs a request or a file; examples otherwise', () => {
+  const g = { chatJid: '4@g.us', senderIds: ['6'], isAdmin: false };
+  assert.match(commands.handle({ ...g, msg: { message: {} }, text: '!generate' }), /what should i make\?[\s\S]*formats: pdf, docx/);
+  assert.deepEqual(commands.handle({ ...g, msg: { message: {} }, text: '!generate 20-question quiz on DNS as pdf' }), { generate: { ask: '20-question quiz on DNS as pdf' } });
+  const withFile = { message: { documentWithCaptionMessage: { message: { documentMessage: { caption: '!gen', fileName: 'slides.pptx' } } } } };
+  assert.deepEqual(commands.handle({ ...g, msg: withFile, text: '!gen' }), { generate: { ask: '' } });
+  const replyToFile = { message: { extendedTextMessage: { text: '!make notes', contextInfo: { participant: '1@s.whatsapp.net', quotedMessage: { documentMessage: { fileName: 'w3.pdf' } } } } } };
+  assert.deepEqual(commands.handle({ ...g, msg: replyToFile, text: '!make notes' }), { generate: { ask: 'notes' } });
+});

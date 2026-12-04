@@ -240,12 +240,46 @@ export function createWhatsApp({ onMessage, onJoinedGroup }) {
     }
   }
 
-  async function sendDocument(jid, { buffer, fileName, mimetype = 'application/pdf' }, { quoted } = {}) {
+  async function sendDocument(jid, { buffer, fileName, mimetype = 'application/pdf' }, { quoted, caption } = {}) {
     if (!sock || !connected) return null;
     try {
-      return await sock.sendMessage(jid, { document: buffer, fileName, mimetype }, quoted ? { quoted } : {});
+      const content = { document: buffer, fileName, mimetype, ...(caption ? { caption } : {}) };
+      return await sock.sendMessage(jid, content, quoted ? { quoted } : {});
     } catch (err) {
       logger.error({ err: err.message }, 'document send failed');
+      return null;
+    }
+  }
+
+  /**
+   * The document attached to this message, or to the message it replies to:
+   * { buffer, mimetype, fileName } | { error: 'too_big' } | null.
+   */
+  async function downloadDocument(msg, maxBytes = 20 * 1024 * 1024) {
+    const own = unwrapMessage(msg?.message);
+    const quoted = quotedInfoOf(msg);
+    let target = null;
+    let doc = null;
+    if (own?.documentMessage) {
+      doc = own.documentMessage;
+      target = { ...msg, message: own };
+    } else if (quoted?.unwrapped?.documentMessage) {
+      doc = quoted.unwrapped.documentMessage;
+      target = {
+        key: { remoteJid: msg.key?.remoteJid, id: quoted.stanzaId, participant: quoted.participant },
+        message: quoted.unwrapped,
+      };
+    }
+    if (!doc) return null;
+    const declared = Number(doc.fileLength ?? 0);
+    if (declared > maxBytes) return { error: 'too_big' };
+    try {
+      const buffer = await downloadMediaMessage(target, 'buffer', {}, { logger: baileysLogger, reuploadRequest: sock?.updateMediaMessage });
+      if (!Buffer.isBuffer(buffer) || !buffer.length) return null;
+      if (buffer.length > maxBytes) return { error: 'too_big' };
+      return { buffer, mimetype: doc.mimetype || '', fileName: doc.fileName || doc.title || 'document' };
+    } catch (err) {
+      logger.warn({ err: err.message }, 'document download failed');
       return null;
     }
   }
@@ -288,7 +322,7 @@ export function createWhatsApp({ onMessage, onJoinedGroup }) {
   }
 
   return {
-    connect, reply, react, markRead, startTyping, sendDocument, sendSticker, downloadSticker, extractImages, botNumbers,
+    connect, reply, react, markRead, startTyping, sendDocument, downloadDocument, sendSticker, downloadSticker, extractImages, botNumbers,
     isConnected: () => connected,
   };
 }

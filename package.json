@@ -14,8 +14,12 @@
   },
   "dependencies": {
     "@whiskeysockets/baileys": "^7.0.1",
+    "docx": "^9.16.2",
     "dotenv": "^16.4.5",
+    "jszip": "^3.10.2",
+    "pdfkit": "^0.21.0",
     "pino": "^9.5.0",
+    "pptxgenjs": "^4.0.1",
     "qrcode-terminal": "^0.12.0"
   }
 }

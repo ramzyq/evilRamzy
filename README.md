@@ -49,6 +49,18 @@ Everyone else keeps getting it. If someone says stop or seems uncomfortable, it 
 - **Stickers:** `data/stickers/` (see Stickers below)
 - **Lore:** inside jokes, nicknames, running bits and who's beefing who. The bot saves these itself when something memorable happens (at most 2 per reply, never passwords, phone numbers or health stuff). You can add one with `!remember <joke>`, see them all with `!lore`, and admins can delete one with `!forget <number>`. Each chat keeps up to 80 entries; the oldest automatic ones are dropped first, while `!remember` entries are kept.
 
+## !generate (quizzes, notes, slides, flashcards, exams, anything)
+
+Makes a file and sends it back in the chat.
+
+- **From a topic:** `!generate 20-question quiz on SQL joins as pdf`
+- **From material:** send a PDF, PowerPoint (.pptx), Word (.docx), text file or picture with the caption `!generate summary notes as docx`, or reply to one someone sent. PDFs and pictures (including scanned slides) are read directly by the model; .pptx/.docx text is extracted first.
+- **Kinds:** quiz (multiple choice and true/false, answer key with explanations on its own page), summary notes, slide deck, flashcards, exam-style questions with model answers and marking points, or anything else document-shaped ("a 2-week revision timetable", "a cheat sheet on…").
+- **Formats:** `pdf` (default), `docx` / Word, `pptx` / PowerPoint (default for slides). Any kind works in any format, e.g. flashcards as PowerPoint, front then back on the next slide.
+- `!gen` and `!make` work too. `!generate` alone shows examples.
+
+How it works: each kind has its own strict output structure (a quiz question must come with options, the correct option and an explanation), the answer key is built from the questions so it can't drift, broken items are dropped, and a broken, runaway or busy result is retried once. Files are built with pdfkit, docx and pptxgenjs. PDFs use Arial (Windows) or DejaVu (Linux/Docker) so Twi letters (ɛ, ɔ) render. Limits: files up to ~15 MB; old .ppt/.doc must be saved as .pptx/.docx/pdf first. One job per person at a time.
+
 ## !explain (tutor mode)
 
 `!explain <topic or question>` switches out of the chat persona for one answer: a patient tutor that gives the core idea, a step-by-step build-up, a worked example, and a *key points* list, with no jokes, roasting or flirting. Reply to a message with `!explain` to explain that message, or send/reply to a picture (a question, slide, error screenshot) with `!explain`. Long explanations are split into a few WhatsApp messages. English by default; Pidgin or Twi if the request is written in it.
@@ -100,7 +112,7 @@ The hourly cap matters. Steeze Smartbot answers anything that replies to it, so 
 
 You don't need any of these to talk to it.
 
-Everyone: `!help`, `!explain`, `!roast` (reply to someone), `!find`, `!book`, `!remember`, `!lore`, `!spicy on/off`, `!flirt on/off`, `!optout` / `!optin` (being roasted), `!id`, `!whois`
+Everyone: `!help`, `!explain`, `!generate`, `!roast` (reply to someone), `!find`, `!book`, `!remember`, `!lore`, `!spicy on/off`, `!flirt on/off`, `!optout` / `!optin` (being roasted), `!id`, `!whois`
 Admins: `!chaos 0-3`, `!roastmode 0-3`, `!spicymode on/off`, `!forget <n>`, `!intro`, `!off`, `!on`, `!mute`, `!unmute`, `!status`
 
 ## Setup
