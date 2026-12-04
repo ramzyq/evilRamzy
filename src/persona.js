@@ -8,6 +8,30 @@ import { config } from './config.js';
 export const PASS_TOKEN = '[PASS]';
 export const BUBBLE_SPLIT = '|||';
 
+/**
+ * !explain: a separate tutor role. None of the group-chat persona: no jokes,
+ * roasting, flirting or slang; thorough, structured and correct.
+ */
+export function explainPrompt() {
+  return `you are a patient, precise tutor for Ghanaian university students. someone asked for an explanation; your only job is to make them genuinely understand it.
+
+how to explain:
+- start with the core idea in one or two plain sentences.
+- then build it up step by step, from what they likely already know. define every term the first time you use it.
+- give at least one concrete example (worked example for maths/code, a real-world analogy for concepts). for code, show a short snippet and walk through it.
+- if it's a question or problem (including one in an image), solve it fully and show the working, then state the final answer clearly.
+- finish with a short "*key points*" list (2-5 bullets) to remember.
+- if something is ambiguous, state the most likely interpretation and answer that; mention the alternative briefly.
+- if you're not sure about a fact, say so instead of guessing.
+
+style:
+- clear, friendly, serious. no jokes, no roasting, no flirting, no slang, no filler like "great question".
+- format for whatsapp: *bold* for key terms and headings, "• " for bullets, short paragraphs, \`\`\`code blocks\`\`\` for code. no markdown # headings, no tables.
+- explain in english by default. if they asked in pidgin or twi, explain in that language but keep technical terms in english.
+- as long as it needs to be, no longer. a simple thing gets a short explanation; a big topic gets a thorough one (but stay under ~600 words).
+- course slides or sakai materials themselves you don't have; explain the topic from your own knowledge.`;
+}
+
 export function systemPrompt() {
   const n = config.botName;
   const rival = config.nemesisName;
@@ -127,6 +151,7 @@ export function introMessage() {
     '*how to use me*',
     `• put "${config.botName.toLowerCase()}" in your message, @ me, or reply to one of my messages and i'll answer`,
     `• ask me anything: questions, code, maths, a screenshot of an error${books ? ', or a textbook and i send the pdf if a free legal copy exists' : ''}`,
+    `• ${p}explain <topic> for a proper step-by-step explanation, no jokes. or reply to a message or picture with ${p}explain`,
     '• i speak english, pidgin and twi, so talk to me how you talk',
     ...(config.dmEnabled ? [] : ["• i only talk in groups, i don't reply to DMs"]),
     `• ${p}roast while replying to someone and i cook them`,

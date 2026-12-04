@@ -7,7 +7,7 @@
 import { config, configProblems, redacted } from './config.js';
 import { logger } from './logger.js';
 import { createWhatsApp } from './whatsapp.js';
-import { describeSticker, nameFor, pickSticker, recentLinesBy, remember, think } from './brain.js';
+import { describeSticker, explain, nameFor, pickSticker, recentLinesBy, remember, think } from './brain.js';
 import * as commands from './commands.js';
 import { fetchPdf, looksLikePdf } from './files.js';
 import { startAdminServer } from './admin.js';
@@ -240,6 +240,11 @@ async function onMessage(msg) {
       return;
     }
     if (result.intro) await introduce(chatJid, { force: true });
+    if (result.explain) {
+      const g = gate(ids, speaker, isAdmin);
+      if (g === 'warn') await whatsapp.reply(chatJid, pick(RATE_LIMIT_LINES), { quoted: msg });
+      if (g === 'ok') await handleExplain({ msg, chatJid, topic: result.explain.topic, quoted, imageAttached });
+    }
     if (result.roast) await handleRoast({ msg, chatJid, ids, isAdmin, speaker, text, targetJid: result.roast.targetJid });
     if (result.find) {
       const g = gate(ids, speaker, isAdmin);
@@ -328,6 +333,25 @@ async function handleRoast({ msg, chatJid, ids, isAdmin, speaker, text, targetJi
     },
     mention: { jid: targetJid, digits: targetDigits },
   });
+}
+
+/** !explain: tutor mode, outside the chat persona. One or more messages, no stickers or jokes. */
+async function handleExplain({ msg, chatJid, topic, quoted, imageAttached }) {
+  void whatsapp.markRead(msg);
+  whatsapp.startTyping(chatJid);
+  const images = imageAttached ? await whatsapp.extractImages(msg) : [];
+  const result = await explain({ chatJid, topic, quotedText: quoted?.text || '', images });
+  if (!result.ok) {
+    const line = FAILURE_LINES[result.reason] ?? "couldn't explain that one right now, try again in a bit";
+    await whatsapp.reply(chatJid, line, { quoted: msg });
+    return;
+  }
+  for (const [i, part] of result.messages.entries()) {
+    await whatsapp.reply(chatJid, part, { quoted: i === 0 ? msg : undefined, typing: i === 0 });
+  }
+  // Keep the chat memory small: note what was explained, not the whole essay.
+  const about = topic || quoted?.text || (images.length ? 'a picture' : 'something');
+  remember(chatJid, 'You', `[explained: ${about.slice(0, 120)}]`, whatsapp.botNumbers());
 }
 
 /** Post the intro once per group (or again on !intro). */

@@ -10,10 +10,10 @@ import { addLore, forgetLore, loreFor } from './memory.js';
 import { CHAOS } from './policy.js';
 import { stickerCounts } from './stickers.js';
 import { store } from './store.js';
-import { isGroupJid, jidDigits, mentionedJids, quotedInfoOf } from './util.js';
+import { hasImage, isGroupJid, jidDigits, mentionedJids, quotedInfoOf } from './util.js';
 
 const PUBLIC = new Set([
-  'help', 'roast', 'find', 'book', 'spicy', 'flirt', 'optout', 'optin', 'remember', 'lore', 'id', 'whois',
+  'help', 'explain', 'roast', 'find', 'book', 'spicy', 'flirt', 'optout', 'optin', 'remember', 'lore', 'id', 'whois',
 ]);
 
 const CHAOS_LABELS = {
@@ -43,6 +43,7 @@ function helpText(isAdmin) {
   const lines = [
     `just talk to me lol. tag me, reply me, or call my name. ask for anything, links and books too`,
     '',
+    `${p()}explain <anything> - proper step-by-step explanation (or reply to a message / picture with it)`,
     `${p()}roast - reply someone's message (or @ them) and i cook them`,
     `${p()}find <anything> / ${p()}book <title> - if you like commands`,
     `${p()}remember <thing> - save an inside joke`,
@@ -99,6 +100,15 @@ export function handle({ msg, chatJid, text, isAdmin, senderIds }) {
       const target = targetOf(msg);
       if (!target) return `roast who? reply their message or @ them. i'm chaotic not psychic`;
       return { roast: { targetJid: target } };
+    }
+
+    case 'explain': {
+      // Something to explain: text after the command, the message it replies
+      // to, or a picture (on this message or the one replied to).
+      if (!rest && !quotedInfoOf(msg) && !hasImage(msg)) {
+        return `explain what? ${p()}explain <topic or question>, or reply to a message or picture with ${p()}explain`;
+      }
+      return { explain: { topic: rest } };
     }
 
     case 'find':

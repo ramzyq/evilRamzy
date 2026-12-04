@@ -12,7 +12,7 @@ import { findFreeBooks } from './books.js';
 import { config } from './config.js';
 import { logger } from './logger.js';
 import { addLore, loreFor, nameFor, recentLinesBy, remember, transcriptLines } from './memory.js';
-import { BUBBLE_SPLIT, PASS_TOKEN, situationBrief, systemPrompt } from './persona.js';
+import { BUBBLE_SPLIT, PASS_TOKEN, explainPrompt, situationBrief, systemPrompt } from './persona.js';
 import { stickerCandidates } from './stickers.js';
 import { store } from './store.js';
 import { truncate } from './util.js';
@@ -574,6 +574,102 @@ export async function pickSticker({ chatJid, message = '', reply = '', want = ''
     logger.warn({ err: err.message }, 'sticker pick failed');
     return null;
   }
+}
+
+// --- !explain ---------------------------------------------------------------------
+
+const EXPLAIN_MAX_TOKENS = 2500;
+const WHATSAPP_CHUNK = 3000; // characters per message; long explanations are split
+
+/** Markdown the model may still use -> WhatsApp formatting. Code blocks are left alone. */
+export function toWhatsAppFormat(text) {
+  return String(text ?? '')
+    .split(/(```[\s\S]*?```)/g)
+    .map((part, i) => {
+      if (i % 2 === 1) return part; // inside a code block
+      return part
+        .replace(/^#{1,6}\s+(.+)$/gm, '*$1*') // headings -> bold line
+        .replace(/\*\*(.+?)\*\*/g, '*$1*') // **bold** -> *bold*
+        .replace(/__(.+?)__/g, '_$1_')
+        .replace(/^(\s*)[-*]\s+/gm, '$1• '); // "- item" / "* item" -> "• item"
+    })
+    .join('')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/** Split a long text into WhatsApp-sized messages at paragraph (then line) breaks. */
+export function splitForWhatsApp(text, max = WHATSAPP_CHUNK) {
+  const out = [];
+  let current = '';
+  const push = () => {
+    if (current.trim()) out.push(current.trim());
+    current = '';
+  };
+  for (const para of String(text ?? '').split(/\n\n/)) {
+    const candidate = current ? `${current}\n\n${para}` : para;
+    if (candidate.length <= max) {
+      current = candidate;
+      continue;
+    }
+    push();
+    if (para.length <= max) {
+      current = para;
+      continue;
+    }
+    // One huge paragraph: split by lines, then hard-wrap as a last resort.
+    for (const line of para.split('\n')) {
+      const next = current ? `${current}\n${line}` : line;
+      if (next.length <= max) current = next;
+      else {
+        push();
+        for (let i = 0; i < line.length; i += max) {
+          current = line.slice(i, i + max);
+          if (current.length === max) push();
+        }
+      }
+    }
+  }
+  push();
+  return out;
+}
+
+/**
+ * !explain: answer as a tutor, outside the group-chat persona. `topic` is
+ * what they typed after !explain, `quotedText` the message they replied to,
+ * `images` any picture on the message or the one replied to.
+ * Returns { ok: true, messages } or { ok: false, reason }.
+ */
+export async function explain({ chatJid, topic = '', quotedText = '', images = [] }) {
+  if (!config.gemini.apiKey) return { ok: false, reason: 'no_key' };
+  if (store.capReached()) return { ok: false, reason: 'cap' };
+
+  const ask = [
+    topic ? `explain this: ${topic}` : 'explain this.',
+    quotedText ? `\nthe message it's about:\n"""\n${truncate(quotedText, 4000)}\n"""` : '',
+    images.length ? '\n(the image attached is part of what to explain.)' : '',
+  ].join('');
+  const parts = [{ text: ask }];
+  for (const img of images) parts.push({ inlineData: { mimeType: img.mimeType || 'image/jpeg', data: img.base64 } });
+
+  const { data, error } = await callWithFallback((model) => ({
+    systemInstruction: { parts: [{ text: explainPrompt() }] },
+    contents: [{ role: 'user', parts }],
+    generationConfig: { ...generationConfigFor(model), temperature: 0.3, maxOutputTokens: EXPLAIN_MAX_TOKENS },
+    safetySettings: safetySettings(false),
+  }));
+  if (!data) return { ok: false, reason: reasonFor(error?.status) };
+  store.recordTokens(data.usageMetadata?.totalTokenCount ?? 0);
+
+  const candidate = data.candidates?.[0];
+  if (data.promptFeedback?.blockReason || candidate?.finishReason === 'SAFETY') return { ok: false, reason: 'blocked' };
+  const raw = (candidate?.content?.parts ?? []).map((p) => p.text ?? '').join('').trim();
+  if (!raw) return { ok: false, reason: 'empty' };
+
+  let text = toWhatsAppFormat(raw);
+  if (candidate?.finishReason === 'MAX_TOKENS') text += '\n\n_(cut off, it was getting long. ask about a specific part for more)_';
+  logger.info({ chatJid, chars: text.length }, 'explained');
+  return { ok: true, messages: splitForWhatsApp(text) };
 }
 
 // --- Stickers -------------------------------------------------------------------

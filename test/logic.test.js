@@ -784,3 +784,38 @@ test('privacy defaults: DMs off, short memory window, old/DM chat trimmed on sta
   const saved = JSON.parse(fs.readFileSync(path.join(dataDir, 'memory.json'), 'utf8'));
   assert.equal(saved.chats['123@s.whatsapp.net'], undefined);
 });
+
+test('!explain: needs something to explain; tutor prompt, quoted text and images go to the model; output fits WhatsApp', async () => {
+  const { explain, toWhatsAppFormat, splitForWhatsApp } = await import('../src/brain.js');
+  const g = { chatJid: '3@g.us', senderIds: ['5'], isAdmin: false };
+
+  assert.match(commands.handle({ ...g, msg: { message: {} }, text: '!explain' }), /explain what\?/);
+  assert.deepEqual(commands.handle({ ...g, msg: { message: {} }, text: '!explain recursion' }), { explain: { topic: 'recursion' } });
+  const replying = { message: { extendedTextMessage: { text: '!explain', contextInfo: { participant: '7@s.whatsapp.net', quotedMessage: { conversation: 'what is a pointer?' } } } } };
+  assert.deepEqual(commands.handle({ ...g, msg: replying, text: '!explain' }), { explain: { topic: '' } });
+  const picture = { message: { imageMessage: { caption: '!explain' } } };
+  assert.deepEqual(commands.handle({ ...g, msg: picture, text: '!explain' }), { explain: { topic: '' } });
+
+  const { result, calls } = await withFakeFetch(
+    [okReply('## Recursion\n\n**Recursion** is when a function calls itself.\n\n- base case\n- recursive case\n\n```js\nconst f = (n) => (n ? n * f(n - 1) : 1);\n```')],
+    () => explain({ chatJid: '3@g.us', topic: 'this', quotedText: 'what is recursion', images: [{ mimeType: 'image/png', base64: 'AAA' }] }),
+  );
+  const body = calls[0].body;
+  assert.match(body.systemInstruction.parts[0].text, /patient, precise tutor/);
+  assert.ok(!/flirt with|18\+/.test(body.systemInstruction.parts[0].text)); // not the chat persona
+  assert.match(body.contents[0].parts[0].text, /explain this: this[\s\S]*what is recursion/);
+  assert.equal(body.contents[0].parts[1].inlineData.mimeType, 'image/png');
+  assert.ok(body.generationConfig.maxOutputTokens >= 2000);
+  assert.equal(result.ok, true);
+  assert.equal(result.messages.length, 1);
+  assert.ok(result.messages[0].startsWith('*Recursion*'));
+  assert.ok(result.messages[0].includes('*Recursion* is when'));
+  assert.ok(result.messages[0].includes('• base case'));
+  assert.ok(result.messages[0].includes('```js\nconst f = (n) => (n ? n * f(n - 1) : 1);\n```')); // code untouched
+
+  assert.equal(toWhatsAppFormat('* item'), '• item');
+  const long = Array.from({ length: 12 }, (_, i) => `paragraph ${i} `.repeat(40)).join('\n\n');
+  const chunks = splitForWhatsApp(long, 1000);
+  assert.ok(chunks.length > 1 && chunks.every((c) => c.length <= 1000));
+  assert.equal(chunks.join('\n\n').replace(/\s+/g, ' '), long.replace(/\s+/g, ' ').trim());
+});

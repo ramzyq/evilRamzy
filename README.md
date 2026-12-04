@@ -49,6 +49,10 @@ Everyone else keeps getting it. If someone says stop or seems uncomfortable, it 
 - **Stickers:** `data/stickers/` (see Stickers below)
 - **Lore:** inside jokes, nicknames, running bits and who's beefing who. The bot saves these itself when something memorable happens (at most 2 per reply, never passwords, phone numbers or health stuff). You can add one with `!remember <joke>`, see them all with `!lore`, and admins can delete one with `!forget <number>`. Each chat keeps up to 80 entries; the oldest automatic ones are dropped first, while `!remember` entries are kept.
 
+## !explain (tutor mode)
+
+`!explain <topic or question>` switches out of the chat persona for one answer: a patient tutor that gives the core idea, a step-by-step build-up, a worked example, and a *key points* list, with no jokes, roasting or flirting. Reply to a message with `!explain` to explain that message, or send/reply to a picture (a question, slide, error screenshot) with `!explain`. Long explanations are split into a few WhatsApp messages. English by default; Pidgin or Twi if the request is written in it.
+
 ## Links & textbooks (free)
 
 Out of the box, with no billing, the bot has a **free book finder** it calls on its own whenever someone wants a book:
@@ -96,7 +100,7 @@ The hourly cap matters. Steeze Smartbot answers anything that replies to it, so 
 
 You don't need any of these to talk to it.
 
-Everyone: `!help`, `!roast` (reply to someone), `!find`, `!book`, `!remember`, `!lore`, `!spicy on/off`, `!flirt on/off`, `!optout` / `!optin` (being roasted), `!id`, `!whois`
+Everyone: `!help`, `!explain`, `!roast` (reply to someone), `!find`, `!book`, `!remember`, `!lore`, `!spicy on/off`, `!flirt on/off`, `!optout` / `!optin` (being roasted), `!id`, `!whois`
 Admins: `!chaos 0-3`, `!roastmode 0-3`, `!spicymode on/off`, `!forget <n>`, `!intro`, `!off`, `!on`, `!mute`, `!unmute`, `!status`
 
 ## Setup
