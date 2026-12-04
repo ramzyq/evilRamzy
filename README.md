@@ -110,4 +110,4 @@ The bot only works while the laptop is **on, awake and online** (Wi-Fi or hotspo
 | `stop-bot.ps1` | Stop it (it comes back at next login) |
 | `uninstall-autostart.ps1` | Stop it and remove autostart |
 
-Logs are in `data\logsot.log`. Only one copy can run per WhatsApp login. A second one (e.g. a manual `npm start` while autostart is running) exits immediately instead of fighting the first, so run `stop-bot.ps1` before running it by hand.
+Logs are in `data\logs\bot.log`. Only one copy can run per WhatsApp login. A second one (e.g. a manual `npm start` while autostart is running) exits immediately instead of fighting the first, so run `stop-bot.ps1` before running it by hand.
