@@ -83,7 +83,7 @@ Admins: `!chaos 0-3`, `!spicymode on/off`, `!forget <n>`, `!intro`, `!off`, `!on
 ## Setup
 
 1. Use a **spare WhatsApp number**. Baileys is unofficial, so the number can get banned.
-2. `cp .env.example .env`, then fill in `GEMINI_API_KEY` (free at aistudio.google.com) and `ADMIN_NUMBERS`. The default model is `gemini-3.5-flash-lite` (~1.5 s per reply). `gemini-3.5-flash` is the backup: when one model is slow (over 5 s) or failing, the other is asked too and the first answer wins, and the slow one goes second for the next couple of minutes.
+2. `cp .env.example .env`, then fill in `GEMINI_API_KEY` (free at aistudio.google.com) and `ADMIN_NUMBERS`. WhatsApp often shows you to the bot under an internal ID (LID) instead of your number, so DM the bot `!id` and add every ID it lists to `ADMIN_NUMBERS` too. The default model is `gemini-3.5-flash-lite` (~1.5 s per reply). `gemini-3.5-flash` is the backup: when one model is slow (over 5 s) or failing, the other is asked too and the first answer wins, and the slow one goes second for the next couple of minutes.
 3. `npm install && npm start`, then scan the QR in the terminal from the bot phone (Linked devices).
 4. Give the bot's WhatsApp account a normal name and profile picture; that does a lot for the "real person" effect.
 5. Add it to your group. Reply to one of Steeze Smartbot's messages with `!whois`, put the digits in `NEMESIS_NUMBERS`, and restart.
