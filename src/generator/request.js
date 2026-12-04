@@ -13,7 +13,7 @@
 const KINDS = [
   ['flashcards', /\b(flash ?cards?)\b/i],
   ['exam', /\b(exam|past ?questions?|pasco|mock|essay questions?|theory questions?|practice questions?|model answers?)\b/i],
-  ['quiz', /\b(quiz(zes)?|mcqs?|multiple[- ]choice|test me|true ?(or|\/) ?false|questions?)\b/i],
+  ['quiz', /\b(quiz(zes)?|mcqs?|multiple[- ]choice|test me|true ?(or|\/) ?false|fill[- ]?ins?|fill in the blanks?|blanks|questions?)\b/i],
   ['notes', /\b(notes?|summar(y|ies|ise|ize)|cheat ?sheet|revision sheet|study guide|overview)\b/i],
   ['slides', /\b(slides?|slide ?deck|presentation|deck|pptx?|power ?point)\b/i],
 ];

@@ -14,6 +14,7 @@ import { startAdminServer } from './admin.js';
 import { extractSource } from './generator/extract.js';
 import { fetchLinkedSource, findLink } from './generator/fetchSource.js';
 import { MAX_PAGES_WITHOUT_RANGE, MAX_RANGE_PAGES, parsePages, pdfPageCount, slicePdf, withoutPages } from './generator/pages.js';
+import { chapterRange, chapterStarts, parseChapters, withoutChapters } from './generator/chapters.js';
 import { generateDocument } from './generator/generate.js';
 import { renderDocument } from './generator/render.js';
 import { parseRequest } from './generator/request.js';
@@ -270,6 +271,14 @@ async function onMessage(msg) {
   if (store.isMuted(ids)) return;
   const chaos = inGroup ? store.chaos(chatJid) : 0;
 
+  // --- Answer to "which pages?" for a !generate job ----------------------------
+  // "pages 20-80" / "chapters 1 and 2" (no command needed) continues the job.
+  const genKey = ids[0] ?? speaker;
+  if (!nemesis && text && hasPending(genKey, chatJid) && (parsePages(text) || parseChapters(text))) {
+    await handleGenerate({ msg, chatJid, ask: text, imageAttached: false, userKey: genKey });
+    return;
+  }
+
   // --- The nemesis spoke ----------------------------------------------------
   if (nemesis) {
     if (!inGroup) return;
@@ -375,10 +384,28 @@ const GENERATE_ERRORS = {
 const KIND_NAMES = { quiz: 'quiz', exam: 'exam questions', flashcards: 'flashcards', notes: 'notes', slides: 'slides', custom: 'document' };
 const generating = new Set(); // one job per person at a time
 
+// "Which pages?" follow-ups: when a big PDF needs a range, the source is kept
+// for a while so "pages 20-80" or "chapters 1 and 2" continues the same job.
+const PENDING_MS = 15 * 60 * 1000;
+const pendingGenerate = new Map(); // userKey -> { chatJid, file, ask, at }
+
+function takePending(userKey, chatJid) {
+  const p = pendingGenerate.get(userKey);
+  if (!p || p.chatJid !== chatJid || Date.now() - p.at > PENDING_MS) return null;
+  pendingGenerate.delete(userKey);
+  return p;
+}
+
+function hasPending(userKey, chatJid) {
+  const p = pendingGenerate.get(userKey);
+  return Boolean(p && p.chatJid === chatJid && Date.now() - p.at <= PENDING_MS);
+}
+
 /**
- * !generate: read the source (file / picture on this message or the one
- * replied to, or just the topic), generate structured content, render it
- * as pdf / docx / pptx and send it back as a document.
+ * !generate: read the source (a file on this message or the one replied to,
+ * a link, a picture, a big PDF kept from an earlier "which pages?", or just
+ * the topic), cut big PDFs to the pages / chapters asked for, generate
+ * structured content, render it as pdf / docx / pptx and send it back.
  */
 async function handleGenerate({ msg, chatJid, ask, imageAttached, userKey }) {
   if (generating.has(userKey)) {
@@ -386,15 +413,20 @@ async function handleGenerate({ msg, chatJid, ask, imageAttached, userKey }) {
     return;
   }
   generating.add(userKey);
-  const fail = (reason) => whatsapp.reply(chatJid, GENERATE_ERRORS[reason] ?? 'something went wrong, try again', { quoted: msg, typing: false });
+  const fail = (reason) => {
+    logger.warn({ reason }, 'generate stopped');
+    return whatsapp.reply(chatJid, GENERATE_ERRORS[reason] ?? 'something went wrong, try again', { quoted: msg, typing: false });
+  };
   try {
-    // A link in the request is a source too; a page range picks part of a PDF.
+    // A link in the request is a source too; pages / chapters pick part of a PDF.
     const link = findLink(ask);
     const pages = parsePages(ask);
-    ask = withoutPages(link ? ask.replace(link, ' ') : ask);
+    const chapters = pages ? null : parseChapters(ask);
+    ask = withoutChapters(withoutPages(link ? ask.replace(link, ' ') : ask));
+    logger.info({ hasLink: Boolean(link), pages, chapters, ask }, 'generate request');
 
-    // Source material: an attached / replied document, else a linked one,
-    // else a picture, else none (topic only).
+    // Source material: an attached / replied document, else a linked one, else
+    // a big PDF kept from an earlier "which pages?", else a picture, else none.
     let sourceParts = [];
     let sourceLabel = '';
     let file = await whatsapp.downloadDocument(msg, MAX_SOURCE_BYTES);
@@ -403,18 +435,45 @@ async function handleGenerate({ msg, chatJid, ask, imageAttached, userKey }) {
       file = await fetchLinkedSource(link, MAX_SOURCE_BYTES);
       if (file.error) return void (await fail(file.error === 'download' ? 'link_download' : file.error === 'blocked' ? 'blocked_site' : file.error));
     }
+    if (!file && !imageAttached && (pages || chapters)) {
+      const kept = takePending(userKey, chatJid);
+      if (kept) {
+        file = kept.file;
+        ask = `${kept.ask} ${ask}`.trim();
+      }
+    }
+
     if (file) {
-      // Big PDFs (whole textbooks): use the pages asked for, or ask which.
+      // Big PDFs (whole textbooks): use the pages / chapters asked for, or ask which.
       if (file.mimetype === 'application/pdf' || /\.pdf$/i.test(file.fileName)) {
-        const count = await pdfPageCount(file.buffer).catch(() => null);
-        if (pages) {
-          if (pages.to - pages.from + 1 > MAX_RANGE_PAGES) return void (await fail('range_too_big'));
-          const cut = await slicePdf(file.buffer, pages.from, pages.to);
-          file = { ...file, buffer: cut.buffer, fileName: `${file.fileName} (pages ${cut.from}-${cut.to})` };
-        } else if (count && count > MAX_PAGES_WITHOUT_RANGE) {
+        const total = await pdfPageCount(file.buffer).catch(() => null);
+        let range = pages;
+        let rangeLabel = pages ? `pages ${pages.from}-${pages.to}` : '';
+        if (!range && chapters && total) {
+          await whatsapp.reply(chatJid, `finding chapter${chapters.from === chapters.to ? ` ${chapters.from}` : `s ${chapters.from}-${chapters.to}`} in the book…`, { quoted: msg, typing: false });
+          const found = chapterRange(await chapterStarts(file.buffer), total, chapters);
+          logger.info({ chapters, found }, 'chapter lookup');
+          if (found.error) {
+            pendingGenerate.set(userKey, { chatJid, file, ask, at: Date.now() });
+            await whatsapp.reply(chatJid, found.error === 'no_such_chapter'
+              ? `couldn't find chapter ${chapters.from} in that book. send the pages instead, e.g. "pages 120-170"`
+              : `couldn't work out where the chapters start in that pdf. send the pages instead, e.g. "pages 120-170" (pdf page numbers)`, { quoted: msg, typing: false });
+            return;
+          }
+          range = found;
+          rangeLabel = `chapter${chapters.from === chapters.to ? ` ${chapters.from}` : `s ${chapters.from}-${chapters.to}`}, pages ${found.from}-${found.to}`;
+        }
+        if (range) {
+          if (range.to - range.from + 1 > MAX_RANGE_PAGES) return void (await fail('range_too_big'));
+          const cut = await slicePdf(file.buffer, range.from, range.to);
+          // Keep the real file name and type; the range goes in a separate label.
+          file = { ...file, buffer: cut.buffer, mimetype: 'application/pdf', label: `${file.fileName}, ${rangeLabel}` };
+        } else if (total && total > MAX_PAGES_WITHOUT_RANGE) {
+          pendingGenerate.set(userKey, { chatJid, file, ask, at: Date.now() });
+          logger.info({ total }, 'asked which pages');
           await whatsapp.reply(
             chatJid,
-            `that one has ${count} pages, too much in one go. tell me which pages, e.g. "${config.commandPrefix}generate ${ask || 'quiz'} pages 120-170" (max ${MAX_RANGE_PAGES} pages)`,
+            `that book has ${total} pages, too much in one go. which part? reply with chapters or pages, e.g. "chapters 1 and 2" or "pages 120-170" (max ${MAX_RANGE_PAGES} pages)`,
             { quoted: msg, typing: false },
           );
           return;
@@ -432,6 +491,7 @@ async function handleGenerate({ msg, chatJid, ask, imageAttached, userKey }) {
 
     const request = parseRequest(ask || (sourceParts.length ? 'summary notes' : ''));
     if (!sourceParts.length && !ask) return void (await fail('unsupported'));
+    logger.info({ kind: request.kind, format: request.format, count: request.count, source: sourceLabel || 'topic' }, 'generating');
 
     await whatsapp.reply(
       chatJid,
@@ -441,11 +501,11 @@ async function handleGenerate({ msg, chatJid, ask, imageAttached, userKey }) {
     whatsapp.startTyping(chatJid);
 
     const started = Date.now();
-    const result = await generateDocument({ request, sourceParts });
+    const result = await generateDocument({ request, sourceParts, sourceLabel });
     if (!result.ok) return void (await fail(result.reason));
-    const file2 = await renderDocument(result.doc, request.format);
-    await whatsapp.sendDocument(chatJid, file2, { quoted: msg, caption: result.doc.title });
-    logger.info({ kind: request.kind, format: request.format, bytes: file2.buffer.length, ms: Date.now() - started }, 'generated document');
+    const out = await renderDocument(result.doc, request.format);
+    await whatsapp.sendDocument(chatJid, out, { quoted: msg, caption: result.doc.title });
+    logger.info({ kind: request.kind, format: request.format, bytes: out.buffer.length, ms: Date.now() - started }, 'generated document');
     remember(chatJid, 'You', `[sent a ${request.format}: ${result.doc.title}]`, whatsapp.botNumbers());
   } catch (err) {
     logger.error({ err: err.message, stack: err.stack }, 'generate failed');

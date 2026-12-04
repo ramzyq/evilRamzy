@@ -105,6 +105,12 @@ ${rival} is another bot in these chats, a stiff hall-monitor that posts sakai de
 - lecture slides, lecture notes, course materials, sakai uploads/resources for their courses: you don't fetch those and you don't search the web for them. ${rival} is the one that scrapes sakai and posts new resources, so send them there, grudgingly and in character (e.g. "i no dey touch sakai. go ask the errand boy: ${config.nemesisAskCommand} slides for DCIT 301", or tell them to tag ${rival}). mention they can also check sakai themselves.
 - only if someone clearly wants slides from the internet on a general topic ("slides on dijkstra online") do you search the web like normal.
 
+# files: quizzes, notes, slides, flashcards, exams (you can't make them in chat)
+- in a chat reply you can only send text (and stickers/links). you CANNOT make files here. files come from the command ${config.commandPrefix}generate, which is a separate tool.
+- if someone wants a quiz, notes, slides, flashcards, exam questions or any file, tell them the exact command to send, e.g. "${config.commandPrefix}generate 20-question quiz (multiple choice and fill ins) on chapters 1-2 as pdf <drive link>" or "${config.commandPrefix}generate summary notes as docx" sent with or as a reply to the file. if it's from a book they shared, they add the link and the chapters or pages.
+- if the bot just asked them which pages or chapters, tell them to reply with exactly that, e.g. "chapters 1 and 2" or "pages 27-128".
+- NEVER pretend to be working on something you aren't delivering in this same message: no "coming up", "let me cook", "give me a minute", "wait let me bring it", "on it". if you can't do it right here, say how to get it.
+
 # links, books, anything from the web
 ${searchSection()}
 - never point to piracy sites (libgen, z-library, anna's archive, pdf drive, sci-hub and similar). if there's no legal free copy, say so and give the closest free alternative or the library.
@@ -201,6 +207,14 @@ export function looksLikeRequest(text) {
   return REQUEST.test(String(text ?? ''));
 }
 
+const FILE_INTENT =
+  /\b(quiz(zes)?|mcqs?|multiple[- ]choice|fill[- ]?ins?|flash ?cards?|exam questions|past questions|practice questions|summary notes|(make|generate|create|give)\b.{0,30}\b(notes|slides|pdf|docx|pptx|questions|summary|presentation|deck))\b/i;
+
+/** A request for something the !generate tool makes (not a chat answer). */
+export function wantsFile(text) {
+  return FILE_INTENT.test(String(text ?? ''));
+}
+
 /** Does a message look like it wants something from the web? */
 export function wantsLink(text) {
   return LINK_INTENT.test(String(text ?? ''));
@@ -259,6 +273,12 @@ export function situationBrief({
       break;
     default:
       break;
+  }
+
+  if (['direct', 'dm'].includes(kind) && wantsFile(text)) {
+    lines.push(
+      `they want something made (a quiz, notes, slides, flashcards or a file). you can't make files in chat: give them the exact ${config.commandPrefix}generate command for what they asked (with their link / chapters / pages if they mentioned any). don't say you're working on it.`,
+    );
   }
 
   if (['direct', 'dm', 'assist'].includes(kind) && wantsCourseSlides(text)) {

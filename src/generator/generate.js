@@ -30,8 +30,15 @@ export const SCHEMAS = {
     title: S,
     subtitle: S,
     questions: list(obj(
-      { question: S, options: STRINGS, correct_option: { type: 'INTEGER', description: '1-based position of the correct option' }, explanation: S },
-      ['question', 'options', 'correct_option', 'explanation'],
+      {
+        type: { type: 'STRING', enum: ['multiple_choice', 'true_false', 'fill_in'] },
+        question: S,
+        options: STRINGS,
+        correct_option: { type: 'INTEGER', description: '1-based position of the correct option (multiple_choice / true_false)' },
+        answer: { type: 'STRING', description: 'the word or phrase that fills the blank (fill_in only)' },
+        explanation: S,
+      },
+      ['type', 'question', 'explanation'],
     )),
   }, ['title', 'questions']),
 
@@ -93,8 +100,11 @@ function kindInstructions(kind, count) {
     case 'quiz':
       return [
         `make a quiz of exactly ${n} questions.`,
-        'mostly multiple choice with 4 options; a few true/false with options ["True", "False"].',
-        'every question MUST have its options (just the option text, no "A." prefixes), correct_option = the 1-based number of the right option, and an explanation of one or two sentences on why it is right.',
+        'question types: "multiple_choice" (4 options), "true_false" (options ["True", "False"]) and "fill_in" (fill in the blank).',
+        'use the mix the request asks for (e.g. "multiple choice and fill ins" = roughly half each; "fill in the blanks" = all fill_in). if it says nothing, mostly multiple_choice plus a few true_false.',
+        'multiple_choice / true_false MUST have options (just the option text, no "A." prefixes) and correct_option = the 1-based number of the right option.',
+        'fill_in MUST have the blank written as ______ inside the question and answer = the exact word or short phrase that fills it (no options).',
+        'every question MUST have an explanation of one or two sentences on why the answer is right.',
         'keep each question short and clear (one or two sentences) and options short.',
         'test understanding, not just recall; vary difficulty; make wrong options plausible; only one option is correct.',
       ].join('\n');
@@ -130,11 +140,16 @@ function kindInstructions(kind, count) {
   }
 }
 
-export function generationPrompt({ kind, count, ask, format, hasSource }) {
+export function generationPrompt({ kind, count, ask, format, hasSource, sourceLabel = '' }) {
   return [
-    'you create study material for university students in ghana. be accurate; if the source is unclear or incomplete, stick to what it supports and standard knowledge of the subject.',
+    'you create study material for university students in ghana. be accurate.',
     hasSource
-      ? 'base the content on the attached source material. cover its main ideas across the whole source, not just the first part.'
+      ? [
+        `SOURCE: the attached material${sourceLabel ? ` ("${sourceLabel}")` : ''} is the ONLY subject matter.`,
+        'every question / note / slide / card MUST come from it and be answerable from it: use its topics, terms, definitions and examples.',
+        'do NOT add general-knowledge material on other subjects. "this book", "these slides", "the document" in the request all mean the attached material.',
+        'cover its main ideas across the whole source, not just the first part.',
+      ].join('\n')
       : 'there is no source file: use your own knowledge of the topic at university level.',
     `the result will be delivered as a ${String(format).toUpperCase()} file.`,
     kindInstructions(kind, count),
@@ -151,16 +166,35 @@ const strs = (v) => (Array.isArray(v) ? v.map(str).filter(Boolean) : []);
 /** Strip any "A." / "a)" prefix the model added despite instructions. */
 const bareOption = (o) => str(o).replace(/^[A-Ja-j][.)]\s+/, '');
 
+const BLANK = '______';
+
+/** Make sure a fill-in question shows a blank (models sometimes forget it). */
+function withBlank(question) {
+  if (/_{3,}|\.{4,}|…{2,}/.test(question)) return question.replace(/_{3,}|\.{4,}|…{2,}/, BLANK);
+  return `${question.replace(/[.?:]\s*$/, '')}: ${BLANK}`;
+}
+
 function fromQuiz(raw, want) {
   const valid = (Array.isArray(raw.questions) ? raw.questions : [])
-    .map((q) => ({
-      // Fix the model's occasional "True or Field:" style slips.
-      question: str(q?.question).replace(/^true\s+or\s+f[a-z]*\s*[:?]/i, 'True or False:'),
-      options: strs(q?.options).map(bareOption),
-      correct: Number(q?.correct_option),
-      explanation: str(q?.explanation),
-    }))
-    .filter((q) => q.question && q.options.length >= 2 && Number.isInteger(q.correct) && q.correct >= 1 && q.correct <= q.options.length);
+    .map((q) => {
+      const options = strs(q?.options).map(bareOption);
+      const answer = str(q?.answer);
+      // A question with an answer and no usable options is a fill-in, whatever its label says.
+      const fill = q?.type === 'fill_in' || (answer && options.length < 2);
+      return {
+        fill,
+        // Fix the model's occasional "True or Field:" style slips.
+        question: str(q?.question).replace(/^true\s+or\s+f[a-z]*\s*[:?]/i, 'True or False:'),
+        options: fill ? [] : options,
+        correct: Number(q?.correct_option),
+        answer,
+        explanation: str(q?.explanation),
+      };
+    })
+    .filter((q) => q.question && (q.fill
+      ? Boolean(q.answer)
+      : q.options.length >= 2 && Number.isInteger(q.correct) && q.correct >= 1 && q.correct <= q.options.length))
+    .map((q) => (q.fill ? { ...q, question: withBlank(q.question) } : q));
   if (!valid.length || (want && valid.length < Math.ceil(want * 0.7))) return null;
   return {
     title: str(raw.title),
@@ -170,7 +204,10 @@ function fromQuiz(raw, want) {
       {
         heading: 'Answer key',
         blocks: valid.map((q, i) => ({
-          type: 'answer', number: i + 1, text: `${LETTERS[q.correct - 1]}. ${q.options[q.correct - 1]}`, explanation: q.explanation,
+          type: 'answer',
+          number: i + 1,
+          text: q.fill ? q.answer : `${LETTERS[q.correct - 1]}. ${q.options[q.correct - 1]}`,
+          explanation: q.explanation,
         })),
       },
     ],
@@ -270,8 +307,8 @@ export function toDocument(kind, raw, count) {
 
 // --- Calling the model ----------------------------------------------------------
 
-function callGenerator(request, sourceParts, temperature) {
-  const prompt = generationPrompt({ ...request, hasSource: sourceParts.length > 0 });
+function callGenerator(request, sourceParts, temperature, sourceLabel) {
+  const prompt = generationPrompt({ ...request, hasSource: sourceParts.length > 0, sourceLabel });
   return callWithFallback(
     (model) => ({
       contents: [{ role: 'user', parts: [...sourceParts, { text: prompt }] }],
@@ -317,21 +354,21 @@ function interpret(request, { data, error }) {
  * extractSource (or empty for topic-only requests).
  * Returns { ok: true, doc } or { ok: false, reason }.
  */
-export async function generateDocument({ request, sourceParts = [], retryDelayMs = 4000 }) {
+export async function generateDocument({ request, sourceParts = [], sourceLabel = '', retryDelayMs = 4000 }) {
   // Someone is waiting on a file, so one retry is worth it:
   //  - model busy / rate-limited: wait a moment (the backup is often out of
   //    quota on the free tier)
   //  - output broken, runaway or incomplete: try again, more deterministic
-  const first = interpret(request, await callGenerator(request, sourceParts, 0.4));
+  const first = interpret(request, await callGenerator(request, sourceParts, 0.4, sourceLabel));
   if (first.ok) return first;
   if (['quota', 'timeout'].includes(first.reason)) {
     logger.warn({ reason: first.reason }, 'generator busy, retrying once');
     await new Promise((r) => setTimeout(r, retryDelayMs));
-    return interpret(request, await callGenerator(request, sourceParts, 0.4));
+    return interpret(request, await callGenerator(request, sourceParts, 0.4, sourceLabel));
   }
   if (['too_long', 'bad_output'].includes(first.reason)) {
     logger.warn({ reason: first.reason }, 'generator output unusable, retrying once');
-    return interpret(request, await callGenerator(request, sourceParts, 0.2));
+    return interpret(request, await callGenerator(request, sourceParts, 0.2, sourceLabel));
   }
   return first;
 }

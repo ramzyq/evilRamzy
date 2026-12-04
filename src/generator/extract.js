@@ -64,8 +64,11 @@ export async function docxText(buffer) {
   return xmlText(await doc.async('string'), 'w:p', 'w:t');
 }
 
-function typeOf({ mimetype = '', fileName = '' }) {
+function typeOf({ mimetype = '', fileName = '', buffer }) {
   const name = fileName.toLowerCase();
+  // The bytes are the most reliable signal: Drive and other hosts often send
+  // a generic "application/octet-stream", and names get suffixes.
+  if (buffer?.subarray(0, 5).toString('latin1') === '%PDF-') return 'pdf';
   if (mimetype === MIME.pdf || name.endsWith('.pdf')) return 'pdf';
   if (mimetype === MIME.pptx || name.endsWith('.pptx')) return 'pptx';
   if (mimetype === MIME.docx || name.endsWith('.docx')) return 'docx';
@@ -77,7 +80,7 @@ function typeOf({ mimetype = '', fileName = '' }) {
 
 export async function extractSource(file) {
   const kind = typeOf(file);
-  const label = file.fileName || kind;
+  const label = file.label || file.fileName || kind; // label: e.g. "book.pdf, chapters 1-2"
   try {
     switch (kind) {
       case 'pdf':

@@ -55,9 +55,11 @@ Makes a file and sends it back in the chat.
 
 - **From a topic:** `!generate 20-question quiz on SQL joins as pdf`
 - **From material:** send a PDF, PowerPoint (.pptx), Word (.docx), text file or picture with the caption `!generate summary notes as docx`, or reply to one someone sent. PDFs and pictures (including scanned slides) are read directly by the model; .pptx/.docx text is extracted first.
-- **Kinds:** quiz (multiple choice and true/false, answer key with explanations on its own page), summary notes, slide deck, flashcards, exam-style questions with model answers and marking points, or anything else document-shaped ("a 2-week revision timetable", "a cheat sheet on…").
+- **Kinds:** quiz (multiple choice, true/false and fill-in-the-blank, in whatever mix you ask for, e.g. "multiple choice and fill ins"; answer key with explanations on its own page), summary notes, slide deck, flashcards, exam-style questions with model answers and marking points, or anything else document-shaped ("a 2-week revision timetable", "a cheat sheet on…").
 - **Formats:** `pdf` (default), `docx` / Word, `pptx` / PowerPoint (default for slides). Any kind works in any format, e.g. flashcards as PowerPoint, front then back on the next slide.
 - **From a link:** put a link in the request: a Google Drive *file* link (shared as "anyone with the link"), a Google Docs/Slides link, or a direct link to a PDF/DOCX/PPTX, e.g. `!generate 20-question quiz on CPU scheduling pages 180-230 as pdf https://drive.google.com/file/d/...`. The bot reads the material and sends back only what it made. Only public internet addresses are fetched (never this computer or the local network); folder links get a hint to send the file link instead.
+- **Chapters:** `first 2 chapters`, `chapter 5`, `chapters 3-4`. The bot finds them from the PDF's bookmarks, or, if it has none, by reading the table of contents (one small extra request, cached for an hour), including the offset between printed and PDF page numbers.
+- **Follow-ups:** if the bot asks which part of a big book, just reply `chapters 1 and 2` or `pages 27-128` (no command, no need to resend the link) within 15 minutes.
 - **Page ranges:** `pages 180-230`, `pp. 40 to 55`, `page 12`. PDFs over 150 pages need a range (max 200 pages), which keeps a whole textbook from blowing the free-tier limits and gives better-focused results.
 - `!gen` and `!make` work too. `!generate` alone shows examples.
 

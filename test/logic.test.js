@@ -896,8 +896,9 @@ test('generator: strict per-kind output -> answer key built from the questions; 
   const { generateDocument, tokenBudget, cleanDocument, toDocument, SCHEMAS } = await import('../src/generator/generate.js');
   const { renderDocument } = await import('../src/generator/render.js');
 
-  // Quiz schema requires options, correct_option and explanation.
-  assert.deepEqual(SCHEMAS.quiz.properties.questions.items.required, ['question', 'options', 'correct_option', 'explanation']);
+  // Every quiz question needs a type and an explanation; options / correct_option
+  // (multiple choice) or answer (fill-in) are checked per type after generation.
+  assert.deepEqual(SCHEMAS.quiz.properties.questions.items.required, ['type', 'question', 'explanation']);
 
   const quizJson = JSON.stringify({
     title: 'TCP vs UDP',
@@ -918,7 +919,7 @@ test('generator: strict per-kind output -> answer key built from the questions; 
   assert.deepEqual(gc.responseSchema, SCHEMAS.quiz);
   assert.equal(gc.maxOutputTokens, tokenBudget('quiz', 2));
   assert.ok(calls[1].body.generationConfig.temperature < gc.temperature);
-  assert.match(calls[0].body.contents[0].parts.at(-1).text, /exactly 2 questions[\s\S]*MUST have its options/);
+  assert.match(calls[0].body.contents[0].parts.at(-1).text, /exactly 2 questions[\s\S]*MUST have options[\s\S]*fill_in MUST have the blank/);
 
   const [questions, key] = result.doc.sections;
   assert.equal(questions.heading, 'Questions');
@@ -1005,4 +1006,77 @@ test('page ranges: parsed from the request, stripped from it, and cut out of the
   assert.deepEqual([cut.from, cut.to, cut.total], [3, 5, 10]);
   assert.equal(await pdfPageCount(cut.buffer), 3);
   assert.equal(await pdfPageCount((await slicePdf(pdf, 8, 400)).buffer), 3); // clamped to the end
+});
+
+test('chapters: parsed from requests and mapped to pages via bookmarks', async () => {
+  const { parseChapters, withoutChapters, chaptersFromOutline, chapterRange } = await import('../src/generator/chapters.js');
+  assert.deepEqual(parseChapters('a quiz in a pdf using this book first 2 chapters'), { from: 1, to: 2 });
+  assert.deepEqual(parseChapters('first two chapters'), { from: 1, to: 2 });
+  assert.deepEqual(parseChapters('notes on chapter 5'), { from: 5, to: 5 });
+  assert.deepEqual(parseChapters('chapters 6 and 7'), { from: 6, to: 7 });
+  assert.deepEqual(parseChapters('ch. 3-4 flashcards'), { from: 3, to: 4 });
+  assert.equal(parseChapters('quiz on DCIT 301'), null);
+  assert.equal(withoutChapters('a quiz in a pdf using this book first 2 chapters'), 'a quiz in a pdf using this book');
+
+  // Bookmark titles -> chapter starts (sections like "1.1" ignored), then a page range.
+  const starts = chaptersFromOutline([
+    { title: 'Preface', page: 7, depth: 0 },
+    { title: 'Chapter 1 Introduction', page: 27, depth: 1 },
+    { title: '1.1 What Operating Systems Do', page: 28, depth: 2 },
+    { title: 'Chapter 2 Operating-System Structures', page: 79, depth: 1 },
+    { title: 'Chapter 3 Processes', page: 129, depth: 1 },
+  ]);
+  assert.deepEqual([...starts.entries()], [[1, 27], [2, 79], [3, 129]]);
+  assert.deepEqual(chapterRange(starts, 944, { from: 1, to: 2 }), { from: 27, to: 128 });
+  assert.deepEqual(chapterRange(starts, 944, { from: 3, to: 3 }), { from: 129, to: 209 }); // last known chapter: up to 80 pages
+  assert.deepEqual(chapterRange(starts, 944, { from: 9, to: 9 }), { error: 'no_such_chapter' });
+  assert.deepEqual(chapterRange(new Map(), 944, { from: 1, to: 1 }), { error: 'no_chapters' });
+  const numbered = chaptersFromOutline([{ title: '1 Introduction', page: 5, depth: 0 }, { title: '1.2 Scope', page: 6, depth: 1 }, { title: '2 Processes', page: 40, depth: 0 }]);
+  assert.deepEqual([...numbered.entries()], [[1, 5], [2, 40]]);
+});
+
+test('quiz: multiple choice and fill-ins mixed; fill-ins get a blank and their answer in the key', async () => {
+  const { toDocument, SCHEMAS } = await import('../src/generator/generate.js');
+  const { parseRequest } = await import('../src/generator/request.js');
+  assert.equal(parseRequest('fill in the blanks on deadlocks').kind, 'quiz');
+  assert.equal(parseRequest('quiz multiple choice and fill ins').kind, 'quiz');
+  assert.deepEqual(SCHEMAS.quiz.properties.questions.items.properties.type.enum, ['multiple_choice', 'true_false', 'fill_in']);
+
+  const doc = toDocument('quiz', {
+    title: 'OS',
+    questions: [
+      { type: 'multiple_choice', question: 'Which is a scheduler?', options: ['A. CFS', 'B. NTFS'], correct_option: 1, explanation: 'CFS schedules.' },
+      { type: 'fill_in', question: 'The program that manages hardware is the ______.', answer: 'operating system', explanation: 'Definition.' },
+      { type: 'fill_in', question: 'A program in execution is called a', answer: 'process', explanation: 'Definition.' }, // blank added
+      { type: 'fill_in', question: 'No answer given ______', explanation: 'x' }, // dropped
+    ],
+  }, 3);
+  const qs = doc.sections[0].blocks;
+  assert.deepEqual(qs.map((q) => q.options.length), [2, 0, 0]);
+  assert.equal(qs[1].text, 'The program that manages hardware is the ______.');
+  assert.equal(qs[2].text, 'A program in execution is called a: ______');
+  assert.deepEqual(doc.sections[1].blocks.map((a) => a.text), ['A. CFS', 'operating system', 'process']);
+});
+
+test('chat side never fakes making files: requests for quizzes get the !generate instruction', async () => {
+  const { situationBrief, wantsFile } = await import('../src/persona.js');
+  assert.ok(wantsFile('multiple choice and fill ins'));
+  assert.ok(wantsFile('evilramzy make me a quiz on chapter 1'));
+  assert.ok(!wantsFile('evilramzy what is a process'));
+  assert.ok(situationBrief({ kind: 'direct', speaker: 'A', text: 'evilramzy make me a quiz on chapter 1' }).includes("you can't make files in chat"));
+  const prompt = systemPrompt();
+  assert.ok(prompt.includes('you CANNOT make files here'));
+  assert.ok(prompt.includes('NEVER pretend to be working on something'));
+});
+
+test('a pdf is recognised by its bytes even with a generic type and a renamed file (the Drive bug)', async () => {
+  const { extractSource } = await import('../src/generator/extract.js');
+  const { renderDocument } = await import('../src/generator/render.js');
+  const pdf = (await renderDocument({ title: 'x', subtitle: '', sections: [{ heading: 'h', blocks: [{ type: 'paragraph', text: 'hello', items: [], options: [] }] }] }, 'pdf')).buffer;
+  // Exactly what Drive + slicing produced: octet-stream and a name not ending in .pdf.
+  const src = await extractSource({ buffer: pdf, mimetype: 'application/octet-stream', fileName: 'OPERATING SYSTEMS.pdf (chapters 1-2)' });
+  assert.equal(src.error, undefined);
+  assert.equal(src.parts[0].inlineData.mimeType, 'application/pdf');
+  const labelled = await extractSource({ buffer: pdf, mimetype: 'application/pdf', fileName: 'OPERATING SYSTEMS.pdf', label: 'OPERATING SYSTEMS.pdf, chapters 1-2' });
+  assert.equal(labelled.label, 'OPERATING SYSTEMS.pdf, chapters 1-2');
 });
