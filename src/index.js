@@ -56,9 +56,9 @@ const whatsapp = createWhatsApp({ onMessage, onJoinedGroup });
 
 function isNemesis(msg, ids) {
   if (ids.some((d) => config.nemesisNumbers.includes(d))) return true;
-  // Fallback when no IDs are configured: match the display name, ignoring
-  // case, spaces, emoji and punctuation ("Steeze SmartBot 🤖" counts).
-  if (config.nemesisNumbers.length) return false;
+  // Also match the display name, ignoring case, spaces, emoji and punctuation
+  // ("Steeze SmartBot 🤖" counts). In groups WhatsApp often shows only an
+  // opaque LID instead of the phone number, so the number alone can miss it.
   const squash = (s) => String(s ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
   const want = squash(config.nemesisName);
   return Boolean(want) && squash(msg.pushName).includes(want);
