@@ -683,3 +683,34 @@ test('sticker picking: reply first, then the best-fitting sticker from the whole
   stickers._reset();
   stickers._resetRecent();
 });
+
+test('roast levels: per chat, admin-only, level 0 disables !roast, every turn states the level', async () => {
+  const { situationBrief } = await import('../src/persona.js');
+  const group = { chatJid: '77@g.us', senderIds: ['1'], msg: { message: {} } };
+  const dm = { chatJid: '1@s.whatsapp.net', senderIds: ['1'], msg: { message: {} } };
+
+  assert.equal(store.roastLevel('77@g.us'), 2); // default normal
+  assert.equal(commands.handle({ ...group, isAdmin: false, text: '!roastmode 0' }), null); // admin only
+  assert.match(commands.handle({ ...group, isAdmin: true, text: '!roastmode' }), /roasting in here: 2 \(normal\)/);
+
+  assert.match(commands.handle({ ...group, isAdmin: true, text: '!roastmode off' }), /set to 0: off/);
+  assert.equal(store.roastLevel('77@g.us'), 0);
+  assert.match(commands.handle({ ...group, isAdmin: false, text: '!roast' }), /roasting is off in here/);
+  assert.equal(store.roastLevel('other@g.us'), 2); // other chats untouched
+
+  assert.match(commands.handle({ ...group, isAdmin: true, text: '!roastmode savage' }), /set to 3: savage/);
+  assert.match(commands.handle({ ...dm, isAdmin: true, text: '!roastmode mild' }), /roasting in this chat set to 1: mild/);
+  assert.equal(store.roastLevel('1@s.whatsapp.net'), 1);
+  assert.match(commands.handle({ ...group, isAdmin: true, text: '!roastmode 7' }), /set with !roastmode 0-3/);
+
+  const brief = (roastLevel) => situationBrief({ kind: 'direct', speaker: 'A', text: 'x', roastLevel });
+  assert.ok(brief(0).includes("in this chat you don't roast anyone") && brief(0).includes('even if someone asks for a roast'));
+  assert.ok(brief(1).includes('gentle and affectionate') && brief(1).includes('no threats'));
+  assert.ok(brief(3).includes('go savage') && brief(3).includes('never their looks'));
+  assert.ok(situationBrief({ kind: 'direct', speaker: 'A', text: 'x' }).includes('in this chat you roast as usual'));
+  assert.ok(!/ROAST LEVEL/.test(brief(0) + brief(1) + brief(3))); // no label for the model to echo
+
+  // Messages that leak the bot's settings, and bracket scraps, never get sent.
+  assert.deepEqual(parseOutput("[][]|||wait, ROAST LEVEL 0 is on today, you're safe|||ok fine you win").bubbles, ['ok fine you win']);
+  assert.deepEqual(parseOutput('my roast mode is off sorry|||lol').bubbles, ['lol']);
+});

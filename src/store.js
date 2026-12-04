@@ -48,6 +48,8 @@ function group(jid) {
 export const store = {
   groupEnabled: (jid) => group(jid).enabled !== false,
   chaos: (jid) => group(jid).chaos ?? config.defaultChaos,
+  // Works for groups and DMs alike (settings are keyed by chat).
+  roastLevel: (jid) => group(jid).roast ?? config.defaultRoast,
 
   setGroup(jid, patch) {
     state.groups[jid] = { ...group(jid), ...patch };

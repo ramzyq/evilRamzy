@@ -209,7 +209,7 @@ async function onMessage(msg) {
         visual: quoted.visualKind,
       }
     : null;
-  const base = { speaker, text, quoted: quotedCtx, visual, ...flagsFor(chatJid, ids) };
+  const base = { speaker, text, quoted: quotedCtx, visual, roastLevel: store.roastLevel(chatJid), ...flagsFor(chatJid, ids) };
 
   // --- Commands (never from the nemesis) -----------------------------------
   if (!nemesis && text.startsWith(config.commandPrefix)) {
@@ -304,6 +304,7 @@ async function handleRoast({ msg, chatJid, ids, isAdmin, speaker, text, targetJi
       text,
       roastTarget: targetName,
       roastContext: recentLinesBy(chatJid, [targetDigits]),
+      roastLevel: store.roastLevel(chatJid),
       // The roast lands on the target, so their opt-outs are what count.
       ...flagsFor(chatJid, [targetDigits]),
     },

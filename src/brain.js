@@ -211,6 +211,10 @@ export function humanize(text) {
   return out.trim();
 }
 
+// A message that talks about the bot's own settings or instructions gives the
+// game away; such messages are dropped rather than sent.
+const SETTINGS_LEAK = /\b(roast(ing)? level|chaos level|spicy ?mode|roast ?mode|18\+ (is )?(on|off)|flirt (is )?off|system prompt|my instructions)\b/i;
+
 /**
  * Split raw model output into what gets sent.
  * Returns { pass, bubbles, react, stickerWant, linkRefs, memos }.
@@ -245,14 +249,16 @@ export function parseOutput(raw) {
     return '';
   });
 
-  // Leftover tags of any other kind never reach the chat.
-  text = text.replace(/\[\[[^\]]*\]\]/g, '');
+  // Leftover tags of any other kind never reach the chat, nor do empty
+  // bracket scraps like "[][]" from half-written tags.
+  text = text.replace(/\[\[[^\]]*\]\]/g, '').replace(/\[\s*\]/g, '');
 
   let total = 0;
   const bubbles = text
     .split(BUBBLE_SPLIT)
     .map(humanize)
     .filter(Boolean)
+    .filter((b) => !SETTINGS_LEAK.test(b))
     .slice(0, 3)
     .map((b) => {
       const room = Math.max(40, config.maxReplyChars - total);

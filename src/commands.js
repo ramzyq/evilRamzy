@@ -23,6 +23,14 @@ const CHAOS_LABELS = {
   3: 'unhinged',
 };
 
+const ROAST_LABELS = {
+  0: 'off, no roasting at all',
+  1: 'mild, light teasing only',
+  2: 'normal',
+  3: 'savage',
+};
+const ROAST_BY_NAME = { off: 0, mild: 1, light: 1, normal: 2, medium: 2, savage: 3, max: 3 };
+
 const p = () => config.commandPrefix;
 
 export function parse(text) {
@@ -49,6 +57,7 @@ function helpText(isAdmin) {
       '',
       '*admin*',
       `${p()}chaos 0-3 - how wild i am in this group`,
+      `${p()}roastmode 0-3 - how hard i roast in this chat (off / mild / normal / savage)`,
       `${p()}spicymode on/off - 18+ in this group (on by default)`,
       `${p()}forget <number> - delete a memory (numbers from ${p()}lore)`,
       `${p()}off / ${p()}on - shut me up / let me loose here`,
@@ -86,6 +95,7 @@ export function handle({ msg, chatJid, text, isAdmin, senderIds }) {
       return helpText(isAdmin);
 
     case 'roast': {
+      if (store.roastLevel(chatJid) === 0) return 'roasting is off in here. ask an admin to turn it back on';
       const target = targetOf(msg);
       if (!target) return `roast who? reply their message or @ them. i'm chaotic not psychic`;
       return { roast: { targetJid: target } };
@@ -161,6 +171,18 @@ export function handle({ msg, chatJid, text, isAdmin, senderIds }) {
       return `chaos ${level}: ${CHAOS_LABELS[level]}`;
     }
 
+    case 'roastmode': {
+      const arg = String(cmd.args[0] ?? '').toLowerCase();
+      const level = arg in ROAST_BY_NAME ? ROAST_BY_NAME[arg] : Number.parseInt(arg, 10);
+      const here = inGroup ? 'in here' : 'in this chat';
+      if (!(level in ROAST_LABELS)) {
+        const now = store.roastLevel(chatJid);
+        return `roasting ${here}: ${now} (${ROAST_LABELS[now]}). set with ${p()}roastmode 0-3 or off / mild / normal / savage`;
+      }
+      store.setGroup(chatJid, { roast: level });
+      return `roasting ${here} set to ${level}: ${ROAST_LABELS[level]}`;
+    }
+
     case 'spicymode': {
       if (!inGroup) return 'use this inside a group';
       const v = onOff(cmd.args[0]);
@@ -198,7 +220,7 @@ export function handle({ msg, chatJid, text, isAdmin, senderIds }) {
         `model: ${config.gemini.model}`,
         `tokens this month: ${cap}, requests: ${u.requests}`,
         inGroup
-          ? `this group: ${store.groupEnabled(chatJid) ? 'on' : 'off'}, chaos ${store.chaos(chatJid)}, 18+ ${store.groupSpicy(chatJid) ? 'on' : 'off'}, ${loreFor(chatJid).length} memories`
+          ? `this group: ${store.groupEnabled(chatJid) ? 'on' : 'off'}, chaos ${store.chaos(chatJid)}, roast ${store.roastLevel(chatJid)}, 18+ ${store.groupSpicy(chatJid) ? 'on' : 'off'}, ${loreFor(chatJid).length} memories`
           : '',
         `stickers: ${stickerCounts().described} ready / ${stickerCounts().total} saved`,
         `link finding: ${config.googleSearch ? 'google search' : config.bookSearch ? 'free book search only' : 'off'}`,

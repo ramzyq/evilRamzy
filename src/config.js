@@ -64,6 +64,8 @@ export const config = {
   commandPrefix: str('COMMAND_PREFIX', '!'),
   dmEnabled: bool('DM_ENABLED', true),
   defaultChaos: Math.min(3, Math.max(0, int('DEFAULT_CHAOS', 2))),
+  // 0 off, 1 mild, 2 normal, 3 savage. Per chat with !roastmode.
+  defaultRoast: Math.min(3, Math.max(0, int('DEFAULT_ROAST', 2))),
 
   loginMethod: str('LOGIN_METHOD', 'qr').toLowerCase() === 'pairing' ? 'pairing' : 'qr',
   botNumber: normalizeNumber(str('BOT_NUMBER')),

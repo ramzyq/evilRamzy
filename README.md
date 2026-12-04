@@ -64,6 +64,17 @@ The bot builds its own sticker stash:
 - `!status` shows how many are saved and ready.
 - **Label them yourself:** while the bot runs, open http://localhost:3939 on the same computer. You'll see every sticker with its number and label. Edit a label and Save (or Ctrl+Enter), or Delete ones you don't want. Changes apply instantly. Hand-written labels are marked "yours" and the bot treats those stickers as favourites. The page only answers on this computer (`ADMIN_PORT`, 0 = off).
 
+## Roast levels (per chat, `!roastmode`)
+
+| Level | Name | Behaviour |
+|---|---|---|
+| 0 | off | No roasting or insults at all, even when asked or provoked; `!roast` is disabled |
+| 1 | mild | Gentle, affectionate teasing; nothing that stings, no threats |
+| 2 | normal | Default |
+| 3 | savage | Goes hard on takes, choices, excuses and habits. Still never looks, and the other hard lines still apply |
+
+Works in groups and DMs (each chat separately); `!roastmode` alone shows the current level. Default for new chats: `DEFAULT_ROAST` in `.env`.
+
 ## Chaos levels (per group, `!chaos 0-3`)
 
 | Level | Butt-in chance / cooldown | Clap-backs at Steeze Smartbot |
@@ -80,7 +91,7 @@ The hourly cap matters. Steeze Smartbot answers anything that replies to it, so 
 You don't need any of these to talk to it.
 
 Everyone: `!help`, `!roast` (reply to someone), `!find`, `!book`, `!remember`, `!lore`, `!spicy on/off`, `!flirt on/off`, `!optout` / `!optin` (being roasted), `!id`, `!whois`
-Admins: `!chaos 0-3`, `!spicymode on/off`, `!forget <n>`, `!intro`, `!off`, `!on`, `!mute`, `!unmute`, `!status`
+Admins: `!chaos 0-3`, `!roastmode 0-3`, `!spicymode on/off`, `!forget <n>`, `!intro`, `!off`, `!on`, `!mute`, `!unmute`, `!status`
 
 ## Setup
 
