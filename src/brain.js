@@ -15,6 +15,7 @@ import { findFreeBooks } from './books.js';
 import { cleanBubbleLinks, keepLiveLinks, normalizeUrl, URL_RE } from './linkcheck.js';
 import { headlinesForPrompt, todayLine } from './news.js';
 import { plainMath } from './mathtext.js';
+import { FOOTBALL_TOOL, footballTool, leagueSlug as leagueish } from './football.js';
 import { lookUp } from './search.js';
 import { config } from './config.js';
 import { logger } from './logger.js';
@@ -130,7 +131,7 @@ const LOOKUP_TOOL = {
   description:
     "Look something up: searches Wikipedia, news and the web and reads the best pages. Use it whenever you're not sure of a " +
     'fact or it may have changed: people, places, schools, events, prices, results, dates, anything recent, and especially ' +
-    'Ghana-specific or niche things. Returns numbered sources with their text; answer from them. only if they asked for a link ' +
+    'Ghana-specific or niche things (NOT football scores/results/fixtures: use the football tool). Returns numbered sources with their text; answer from them. only if they asked for a link ' +
     'or source, cite the one to send with [[link:N]].',
   parameters: {
     type: 'object',
@@ -157,6 +158,7 @@ function toolsFor(search, situation) {
   const declarations = [];
   if (config.bookSearch) declarations.push(BOOK_TOOL);
   if (lookUpUsable(situation)) declarations.push(LOOKUP_TOOL);
+  declarations.push(FOOTBALL_TOOL);
   return declarations.length ? [{ functionDeclarations: declarations }] : undefined;
 }
 
@@ -265,7 +267,7 @@ export function humanize(text) {
 
 // A message that talks about the bot's own settings or instructions gives the
 // game away; such messages are dropped rather than sent.
-const SETTINGS_LEAK = /\b(roast(ing)? level|chaos level|spicy ?mode|roast ?mode|18\+ (is )?(on|off)|flirt (is )?off|system prompt|my instructions)\b|default_api|find_free_books|look_up\s*[({]|functionCall|tool_code|google_search\s*[({]/i;
+const SETTINGS_LEAK = /\b(roast(ing)? level|chaos level|spicy ?mode|roast ?mode|18\+ (is )?(on|off)|flirt (is )?off|system prompt|my instructions)\b|default_api|find_free_books|look_up\s*[({]|football\s*[({]\s*["']?(team|league)|functionCall|tool_code|google_search\s*[({]/i;
 
 /**
  * A book search the model wrote out as text instead of calling the tool, e.g.
@@ -278,7 +280,7 @@ export function textualBookQuery(text) {
 
 /** The same for a look_up written out as text: { name, query } or null. */
 export function textualToolCall(text) {
-  for (const name of ['find_free_books', 'look_up']) {
+  for (const name of ['find_free_books', 'look_up', 'football']) {
     const query = textualToolQuery(text, name);
     if (query) return { name, query };
   }
@@ -286,7 +288,7 @@ export function textualToolCall(text) {
 }
 
 function textualToolQuery(text, name) {
-  const re = new RegExp(`${name}\\s*[({]\\s*(?:["']?query["']?\\s*[:=]\\s*)?["']?([^"'})\\n]+?)["']?\\s*(?:,[^})]*)?[})]`, 'i');
+  const re = new RegExp(`${name}\\s*[({]\\s*(?:["']?\\w+["']?\\s*[:=]\\s*)?["']?([^"'})\\n]+?)["']?\\s*(?:,[^})]*)?[})]`, 'i');
   const m = String(text ?? '').match(re);
   return m ? m[1].trim().slice(0, 200) : null;
 }
@@ -351,8 +353,8 @@ export function parseOutput(raw) {
   // bracket scraps like "[][]" from half-written tags, nor tool calls the
   // model wrote out as text (the search itself is run separately).
   text = text
-    .replace(/```(?:tool_code|tool_call|python)?[^`]*?(?:find_free_books|look_up|default_api|google_search)[\s\S]*?```/gi, '')
-    .replace(/(?:declaration\s*:\s*)?(?:default_api\s*[:.]\s*)?(?:find_free_books|look_up)\s*[({][^})]*[})]/gi, '')
+    .replace(/```(?:tool_code|tool_call|python)?[^`]*?(?:find_free_books|look_up|football|default_api|google_search)[\s\S]*?```/gi, '')
+    .replace(/(?:declaration\s*:\s*)?(?:default_api\s*[:.]\s*)?(?:find_free_books|look_up|football)\s*[({][^})]*[})]/gi, '')
     .replace(/\[\[[^\]]*\]\]/g, '')
     .replace(/\[\s*\]/g, '');
 
@@ -564,6 +566,8 @@ async function runTools(calls, offset0 = 0) {
           : "nothing found. try once more with different, more specific words; if still nothing, say plainly you couldn't find it and ask for a detail " +
             "that would help (a song, where they heard of it). don't make anything up.",
       };
+    } else if (call.name === FOOTBALL_TOOL.name) {
+      response = await footballTool(call.args ?? {});
     } else if (call.name === BOOK_TOOL.name) {
       const query = String(call.args?.query ?? '').slice(0, 200);
       const found = query ? await findFreeBooks(query) : [];
@@ -640,6 +644,15 @@ export async function think({ chatJid, situation, images = [], search = false })
             role: 'user',
             parts: [{ text: `look-up results for "${written.query}":\n${listing}\n\n${note}\nnow write your actual reply to the person. never write tool calls or code-like text.` }],
           },
+        );
+        continue;
+      }
+      if (written?.name === FOOTBALL_TOOL.name) {
+        logger.warn({ team: written.query }, 'model wrote the football call as text, running it for real');
+        const res = await footballTool(leagueish(written.query) ? { league: written.query } : { team: written.query });
+        extraContents.push(
+          { role: 'model', parts: [{ text: `(checked football: ${written.query})` }] },
+          { role: 'user', parts: [{ text: `football data:\n${res.text ?? res.error}\n${res.note ?? ''}\nnow write your actual reply to the person. never write tool calls or code-like text.` }] },
         );
         continue;
       }

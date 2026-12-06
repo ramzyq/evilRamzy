@@ -246,6 +246,9 @@ const REQUEST =
 // treated as English and gets proper English back.
 const LOCAL_SPEECH = /[ɛɔƐƆ]|\b(chale|chaley|charley|charlie|ei+|eii+|herh|abeg|oya|paa|sef|wey|dey|wetin|una|abi|comot|chop|wahala|sabi|kai|shey|ankasa|medaase|aden|deɛn|kwasea|nti|saa|nso|hw[ɛe]|bra|mepa|ɛte|ete sen|wo ho|y[ɛe]n|me ka|na im|no be|e be|how far|small small|make we|make i|i go|you go|e go|e dey|i dey|you dey|masa|aswear|kraa|dier|de[ɛe]|ankasa|nkoaa|ma guy|my gee|i no fit|e no easy|palava|sika)\b/i;
 
+// Questions about matches, scores and teams.
+export const FOOTBALL_ASK = /\b(score[sd]?|scoreline|match(es)?|game|fixtures?|result|won|win|lose|lost|beat|draw|drew|played|playing|kick ?off|goals?|scorers?|scored|lineup|table|standings?|log|league|derby|vs\.?|versus|against|ft|half ?time|ucl|epl|afcon|champions league|premier league|black stars|kotoko|hearts)\b/i;
+
 /** Plain English (right or wrong), as opposed to pidgin, twi or a mix. */
 export function isEnglish(text) {
   const t = String(text ?? '').replace(/@\d+/g, ' ').trim();
@@ -373,6 +376,9 @@ ${page}
     lines.push(
       `YOUR REPLY WILL BE SENT AS A VOICE NOTE (read aloud). write it the way you'd say it: one message (no |||), 1-4 short spoken sentences, no emoji, no links, no lists, no symbols or formatting, numbers and maths said in words ("x squared", "fifty cedis"). same language rules as always. no [[react]].`,
     );
+  }
+  if (lookUp && FOOTBALL_ASK.test(String(text ?? ''))) {
+    lines.push(`(football question: call the football tool first and answer from it: live/latest by default, a past day only if they named one. your memory of results and fixtures is out of date, never answer scores from it.)`);
   }
   if (live) lines.push(`LIVE DATA (fetched just now: use these exact numbers, don't guess others):\n${live}`);
 

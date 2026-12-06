@@ -1301,13 +1301,13 @@ test('the bot knows the date, gets the look_up tool, and sees pages linked in ch
   const { situationBrief } = await import('../src/persona.js');
   const body = buildRequest({ chatJid: 'web1', situation: { kind: 'direct', speaker: 'Ama', text: 'who won?' }, search: true });
   const names = body.tools[0].functionDeclarations.map((d) => d.name);
-  assert.deepEqual(names, ['find_free_books', 'look_up']);
+  assert.deepEqual(names, ['find_free_books', 'look_up', 'football']);
   assert.match(body.contents[0].parts[0].text, /right now it's \w+day, \d+ \w+ 20\d\d/);
 
   config.webSearch = false;
   try {
     const off = buildRequest({ chatJid: 'web1', situation: { kind: 'direct', speaker: 'Ama', text: 'x' }, search: true });
-    assert.deepEqual(off.tools[0].functionDeclarations.map((d) => d.name), ['find_free_books']);
+    assert.deepEqual(off.tools[0].functionDeclarations.map((d) => d.name), ['find_free_books', 'football']);
   } finally {
     config.webSearch = true;
   }
@@ -1574,7 +1574,7 @@ test('live data: rates and football from (fake) sources', async () => {
     assert.match(await live.cediText('5 bitcoinz'), /don't know that currency/);
     assert.match(await live.scoreText(), /Black Stars[\s\S]*Ghana 2-0 Somalia/);
     assert.match(await live.liveForPrompt('how much is the dollar to cedi now'), /1 USD = GH₵12/);
-    assert.match(await live.liveForPrompt('did the black stars win their last match'), /Ghana 2-0 Somalia/);
+    assert.equal(await live.liveForPrompt('did the black stars win their last match'), ''); // football has its own tool now
     assert.equal(await live.liveForPrompt('good morning everyone'), '');
   } finally {
     globalThis.fetch = real;
@@ -1669,4 +1669,132 @@ test('voice replies: intent, cleanup for speech, audio decoding, prompt line', a
   assert.equal(v.decodeAudio(pcm, 'audio/L16;codec=pcm;rate=16000').rate, 16000);
   const { situationBrief } = await import('../src/persona.js');
   assert.match(situationBrief({ kind: 'direct', speaker: 'Ama', text: 'reply in a voice note', voiceReply: true }), /SENT AS A VOICE NOTE/);
+});
+
+// --- football: live / latest by default, nicknames, scorers ------------------
+
+function espnEvent({ id, date, home, away, hs, as, state, clock = '', detail = '', league = 'English Premier League' }) {
+  return {
+    id, date, league: { name: league },
+    competitions: [{
+      competitors: [
+        { homeAway: 'home', team: { id: home[0], displayName: home[1] }, score: hs == null ? undefined : { displayValue: String(hs) } },
+        { homeAway: 'away', team: { id: away[0], displayName: away[1] }, score: as == null ? undefined : { displayValue: String(as) } },
+      ],
+      status: { displayClock: clock, type: { state, shortDetail: detail || (state === 'post' ? 'FT' : ''), completed: state === 'post' } },
+    }],
+  };
+}
+
+async function withEspn(routes, fn) {
+  const f = await import('../src/football.js');
+  f._clearFootball();
+  const real = globalThis.fetch;
+  const seen = [];
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    seen.push(u);
+    for (const [part, body] of routes) if (u.includes(part)) return Response.json(typeof body === 'function' ? body(u) : body);
+    return new Response('{}', { status: 404 });
+  };
+  try {
+    return await fn(f, seen);
+  } finally {
+    globalThis.fetch = real;
+    f._clearFootball();
+  }
+}
+
+const MU = ['360', 'Manchester United'];
+const search = (name, id, league = 'Premier League') => ({ results: [{ contents: [
+  { sport: 'soccer', uid: `s:600~t:${id}9`, displayName: `${name} U21`, subtitle: 'EFL Trophy' },
+  { sport: 'soccer', uid: `s:600~t:${id}8`, displayName: name, subtitle: "Women's Super League" },
+  { sport: 'soccer', uid: `s:600~t:${id}`, displayName: name, subtitle: league },
+] }] });
+
+test('football: nicknames resolve to the senior men\'s team', async () => {
+  await withEspn([['search/v2', (u) => {
+    assert.match(decodeURIComponent(u), /query=Manchester United&/, 'man u -> Manchester United');
+    return search('Manchester United', '360');
+  }]], async (f) => {
+    assert.equal(f.canonicalName('Man U'), 'Manchester United');
+    assert.equal(f.canonicalName('red devils'), 'Manchester United');
+    assert.equal(f.canonicalName('black stars'), 'Ghana');
+    assert.equal(f.canonicalName('Spurs'), 'Tottenham Hotspur');
+    assert.equal(f.canonicalName('some new club fc'), 'some new club fc');
+    assert.deepEqual(await f.findTeam('man u'), { id: '360', name: 'Manchester United', league: 'Premier League' });
+  });
+});
+
+test('football: default is now (live first), with scorers; a date only when asked', async () => {
+  const past = { events: [
+    espnEvent({ id: '1', date: '2026-11-28T15:00Z', home: MU, away: ['5', 'Brentford'], hs: 0, as: 4, state: 'post' }),
+    espnEvent({ id: '2', date: '2026-12-05T15:00Z', home: MU, away: ['7', 'Coventry City'], hs: 3, as: 1, state: 'post' }),
+  ] };
+  const next = { events: [
+    espnEvent({ id: '3', date: new Date(Date.now() - 30 * 60_000).toISOString(), home: ['9', 'RB Leipzig'], away: MU, hs: 1, as: 1, state: 'in', clock: "62'", league: 'UEFA Champions League' }),
+    espnEvent({ id: '4', date: new Date(Date.now() + 5 * 86400_000).toISOString(), home: ['11', 'Crystal Palace'], away: MU, state: 'pre' }),
+  ] };
+  const summary = (u) => (u.includes('event=3')
+    ? { keyEvents: [
+      { scoringPlay: true, type: { text: 'Goal' }, clock: { displayValue: "12'" }, team: { displayName: 'RB Leipzig' }, participants: [{ athlete: { displayName: 'Openda' } }] },
+      { scoringPlay: true, type: { text: 'Goal - Header' }, clock: { displayValue: "55'" }, team: { displayName: 'Manchester United' }, participants: [{ athlete: { displayName: 'Cunha' } }, { athlete: { displayName: 'Fernandes' } }] },
+      { type: { text: 'Red Card' }, clock: { displayValue: "40'" }, team: { displayName: 'RB Leipzig' }, participants: [{ athlete: { displayName: 'Raum' } }] },
+    ] }
+    : !u.includes('event=2') ? { keyEvents: [] } : { keyEvents: [
+      { scoringPlay: true, type: { text: 'Goal' }, clock: { displayValue: "8'" }, team: { displayName: 'Manchester United' }, participants: [{ athlete: { displayName: 'Cunha' } }, { athlete: { displayName: 'Fernandes' } }] },
+      { scoringPlay: true, type: { text: 'Penalty - Scored' }, clock: { displayValue: "53'" }, team: { displayName: 'Coventry City' }, participants: [{ athlete: { displayName: 'Rudoni' } }] },
+      { type: { text: 'Yellow Card' }, clock: { displayValue: "67'" }, team: { displayName: 'Coventry City' }, participants: [{ athlete: { displayName: 'Pinnock' } }] },
+    ] });
+  await withEspn([
+    ['search/v2', search('Manchester United', '360')],
+    ['schedule?fixture=true', next],
+    ['/schedule', past],
+    ['summary', summary],
+  ], async (f) => {
+    const text = await f.scoreText('man u');
+    assert.match(text, /🔴 LIVE 62': \*RB Leipzig 1-1 Manchester United\*/);
+    assert.match(text, /12' Openda - RB Leipzig/);
+    assert.match(text, /55' Cunha, assist Fernandes/);
+    assert.match(text, /🟥 40' Raum/);
+    assert.match(text, /last: \*Manchester United 3-1 Coventry City\*/);
+    assert.match(text, /53' Rudoni \(pen\) - Coventry City/);
+    assert.match(text, /next: Crystal Palace vs Manchester United/);
+    assert.doesNotMatch(text, /Brentford/, 'older results are not the answer');
+
+    const day = f.reportText(await f.teamReport('man u', { date: '2026-11-28' }));
+    assert.match(day, /result: \*Manchester United 0-4 Brentford\*/);
+    assert.doesNotMatch(day, /Coventry|LIVE/);
+
+    const tool = await f.footballTool({ team: 'red devils' });
+    assert.match(tool.text, /LIVE/);
+  });
+});
+
+test('football: leagues, tables, and the model gets the tool for football questions', async () => {
+  const f = await import('../src/football.js');
+  assert.equal(f.leagueSlug('Premier League'), 'eng.1');
+  assert.equal(f.leagueSlug('UCL'), 'uefa.champions');
+  assert.equal(f.leagueSlug('ghana premier league'), 'gha.1');
+  assert.equal(f.leagueSlug('man u'), null);
+  await withEspn([
+    ['eng.1/scoreboard', { leagues: [{ name: 'English Premier League' }], events: [
+      espnEvent({ id: '2', date: '2026-12-05T15:00Z', home: MU, away: ['7', 'Coventry City'], hs: 3, as: 1, state: 'post' }),
+      espnEvent({ id: '5', date: '2026-12-06T16:30Z', home: ['1', 'Arsenal'], away: ['2', 'Chelsea'], state: 'pre' }),
+    ] }],
+    ['summary', { keyEvents: [] }],
+    ['standings', { children: [{ standings: { entries: [
+      { team: { shortDisplayName: 'Man City' }, stats: [{ name: 'rank', value: 2 }, { name: 'points', value: 27 }, { name: 'gamesPlayed', value: 14 }, { name: 'pointDifferential', displayValue: '+10' }] },
+      { team: { shortDisplayName: 'Arsenal' }, stats: [{ name: 'rank', value: 1 }, { name: 'points', value: 30 }, { name: 'gamesPlayed', value: 13 }, { name: 'pointDifferential', displayValue: '+10' }] },
+    ] } }] }],
+  ], async (fb) => {
+    const text = await fb.scoreText('epl table');
+    assert.match(text, /\*Manchester United 3-1 Coventry City\*/);
+    assert.match(text, /Arsenal vs Chelsea - sun 6 dec, 4:30 pm/);
+    assert.match(text, /1\. Arsenal - 30 pts[\s\S]*2\. Man City - 27 pts/);
+  });
+  const { situationBrief, FOOTBALL_ASK } = await import('../src/persona.js');
+  for (const t of ['did man u win', 'who scored for chelsea', 'when do the black stars play next', 'epl table', 'score of the kotoko match']) assert.ok(FOOTBALL_ASK.test(t), t);
+  assert.ok(!FOOTBALL_ASK.test('what is a linked list'));
+  assert.match(situationBrief({ kind: 'direct', speaker: 'Kofi', text: 'did man u win', lookUp: true }), /call the football tool first/);
 });

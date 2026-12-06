@@ -172,7 +172,7 @@ export async function footballForPrompt(text) {
 
 /** All live facts relevant to a message, as one prompt block ('' if none). */
 export async function liveForPrompt(text) {
-  const parts = await Promise.all([ratesForPrompt(text), footballForPrompt(text)]);
+  const parts = await Promise.all([ratesForPrompt(text)]);
   return parts.filter(Boolean).join('\n');
 }
 
