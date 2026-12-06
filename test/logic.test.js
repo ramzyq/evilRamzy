@@ -1341,13 +1341,21 @@ test('look_up runs Wikipedia + news, hands the model the sources, and only cited
   );
   assert.equal(result.ok, true);
   assert.deepEqual(result.bubbles, ['Otumfuo Osei Tutu II, 16th Asantehene']);
-  assert.deepEqual(result.links.map((l) => l.url), ['https://en.wikipedia.org/wiki/Osei_Tutu_II']);
+  // They didn't ask for a link, so even a cited source isn't sent.
+  assert.deepEqual(result.links, []);
   const sent = calls[1].body.contents.at(-1).parts[0].functionResponse;
   assert.equal(sent.name, 'look_up');
   assert.equal(sent.response.sources[0].text, 'Otumfuo Osei Tutu II is the 16th Asantehene.');
   assert.match(sent.response.sources[1].title, /Asantehene marks 25 years \(MyJoyOnline/);
 
-  // Not cited -> the answer goes out without links.
-  const quiet = await withRoutedFetch([call, answer('Osei Tutu II')], other, () => think({ chatJid: 'web3', situation, search: true }));
+  // Asked for a link: the cited source goes out.
+  const wantsOne = { ...situation, text: 'evilramzy who be the asantehene now, send me a link' };
+  const linked = await withRoutedFetch([call, answer('Otumfuo Osei Tutu II [[link:1]]')], other, () =>
+    think({ chatJid: 'web3', situation: wantsOne, search: true }),
+  );
+  assert.deepEqual(linked.result.links.map((l) => l.url), ['https://en.wikipedia.org/wiki/Osei_Tutu_II']);
+
+  // Asked for a link but nothing cited -> still no links.
+  const quiet = await withRoutedFetch([call, answer('Osei Tutu II')], other, () => think({ chatJid: 'web4', situation: wantsOne, search: true }));
   assert.deepEqual(quiet.result.links, []);
 });

@@ -17,7 +17,7 @@ import { lookUp } from './search.js';
 import { config } from './config.js';
 import { logger } from './logger.js';
 import { addLore, loreFor, nameFor, recentLinesBy, remember, transcriptLines } from './memory.js';
-import { BUBBLE_SPLIT, PASS_TOKEN, explainPrompt, looksLikeRequest, readPrompt, situationBrief, systemPrompt } from './persona.js';
+import { BUBBLE_SPLIT, PASS_TOKEN, explainPrompt, looksLikeRequest, readPrompt, situationBrief, systemPrompt, wantsLink } from './persona.js';
 import { profileFor, profileText } from './learning.js';
 import { stickerCandidates } from './stickers.js';
 import { store } from './store.js';
@@ -128,8 +128,8 @@ const LOOKUP_TOOL = {
   description:
     "Look something up: searches Wikipedia, news and the web and reads the best pages. Use it whenever you're not sure of a " +
     'fact or it may have changed: people, places, schools, events, prices, results, dates, anything recent, and especially ' +
-    'Ghana-specific or niche things. Returns numbered sources with their text; answer from them and cite the ones worth ' +
-    'opening with [[link:N]].',
+    'Ghana-specific or niche things. Returns numbered sources with their text; answer from them. only if they asked for a link ' +
+    'or source, cite the one to send with [[link:N]].',
   parameters: {
     type: 'object',
     properties: {
@@ -552,7 +552,7 @@ async function runTools(calls, offset0 = 0) {
           ? 'answer from these sources, in your own words and your usual style. prefer the newest for anything that changes. ' +
             "if they're about something else (a different person with the same name, say), look_up once more with different, more specific words " +
             "(e.g. add songs/artist/spotify for a musician). if still nothing, say you couldn't find it rather than guessing. " +
-            "cite a source with [[link:n]] only if it's worth opening."
+            "cite a source with [[link:n]] only if they asked for a link, a source or where to find it; otherwise no citations."
           : "nothing found. try once more with different, more specific words; if still nothing, say plainly you couldn't find it and ask for a detail " +
             "that would help (a song, where they heard of it). don't make anything up.",
       };
@@ -680,7 +680,10 @@ export async function think({ chatJid, situation, images = [], search = false })
   }
   if (out.pass) return { pass: true };
 
-  const links = bookResults.length ? chooseBookLinks(bookResults, out.linkRefs) : await linksFrom(candidate);
+  // Links only go out when the message asked for one (or it was !find / !book).
+  const linkWanted = situation.kind === 'find' || wantsLink(situation.text);
+  const found = bookResults.length ? chooseBookLinks(bookResults, out.linkRefs) : await linksFrom(candidate);
+  const links = linkWanted ? found : [];
   if (links.length) logger.info({ links: links.length }, 'answer comes with links');
   if (!out.bubbles.length && !out.react && !out.stickerWant && !links.length) return { ok: false, reason: 'empty' };
   return { ok: true, bubbles: out.bubbles, react: out.react, stickerWant: out.stickerWant, links };

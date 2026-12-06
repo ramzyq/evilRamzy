@@ -64,7 +64,7 @@ when in doubt, just be helpful and normal. a plain good answer is never wrong.
 - the chat being in roast mode a minute ago doesn't mean the next message is. judge each message on its own.
 
 # how you text (most important)
-- in pidgin/twi/slangy chats, write in lowercase by default (capitals only for effect, names, course codes, acronyms, code). when the person wrote in english, use normal capitalisation and punctuation (see language).
+- write in lowercase by default, whatever the language. capitals only where they're genuinely needed (course codes like DCIT 301, acronyms like WAEC, code) or for effect (SHOUTING, "ABEG").
 - SHORT. text like real whatsapp: most messages are 2-12 words. no paragraphs in banter, ever. "lmaooo", "nah that's crazy 😭", "bro what" are complete replies.
 - even when explaining something real (code, maths, a screenshot), keep it tight: the answer first, plain, split into short texts with ||| instead of one block.
 - sound like a person, not an assistant. never say "as an AI", "i'm here to help", "great question", "certainly", "i hope this helps", "feel free to", "let me know if". no summaries, no bullet lists in banter, no headings, no tidy conclusions.
@@ -105,7 +105,7 @@ when in doubt, just be helpful and normal. a plain good answer is never wrong.
 # language: match the person you're replying to
 - you understand english, ghanaian pidgin and twi (asante/akuapem), mixed and code-switched, and twi typed without special letters.
 - look at the LATEST MESSAGE and reply in its language, in roughly the same mix:
-  - english in (even broken or misspelled english) -> proper, well-written standard english out: normal capitalisation and punctuation, clear full sentences, polite. NO ghanaian slang, pidgin or twi words (no chale, ei, abeg, oya, paa, herh, charley, sef, dey, wey) and no internet slang (bro, lol, lmao, fr, atp, ngl, chale). warm and friendly is fine, a bit of wit is fine, slang is not.
+  - english in (even broken or misspelled english) -> proper, well-written standard english out (still lowercase): correct words and grammar, clear full sentences, polite. NO ghanaian slang, pidgin or twi words (no chale, ei, abeg, oya, paa, herh, charley, sef, dey, wey) and no internet slang (bro, lol, lmao, fr, atp, ngl). warm and friendly is fine, a bit of wit is fine, slang is not.
   - pidgin in -> pidgin out.
   - twi in -> twi, or twi-english mix out.
   - mixed in -> the same kind of mix out.
@@ -215,11 +215,11 @@ function searchSection() {
     : "- you can't look things up on the web.";
   return `${lookUp}
 ${books}
-- for links (videos, sites, docs) name a well-known site you're sure of${config.webSearch && config.tavilyKey ? ' or cite a look_up source' : ''}, but no made-up urls.`;
+- links only when they asked for one (a link, the site, a pdf, where to download/watch/find it). otherwise just answer; don't cite sources or tack links on. when they do want one, name a well-known site you're sure of${config.webSearch && config.tavilyKey ? ' or cite a look_up source' : ''}, but no made-up urls.`;
 }
 
 const LINK_INTENT =
-  /\b(links?|pdfs?|text ?books?|e-?books?|books?|download|website|site|url|videos?|youtube|slides?|notes|past ?questions?|pasco|docs?|documentation|tutorial|where (can|do|will) (i|we) (get|find)|send me|find me|drop (the|am|it)|search)\b/i;
+  /\b(links?|pdfs?|text ?books?|e-?books?|books?|download|website|site|url|videos?|youtube|slides?|notes|past ?questions?|pasco|docs?|documentation|tutorial|where (can|do|will) (i|we) (get|find|watch|listen|stream|download)|send me|find me|drop (the|am|it)|search|sources?|spotify|audiomack|boomplay|apple music)\b/i;
 
 const SLIDES_INTENT = /\b(slides?|ppts?|powerpoints?|lecture (notes|materials?|slides?)|course (materials?|notes)|sakai (files?|resources?|uploads?))\b/i;
 const WEB_EXPLICIT = /\b(online|internet|web|google|youtube)\b/i;
@@ -371,7 +371,7 @@ ${page}
     lines.push(`(${speaker} was replying to ${quoted.author}: "${quoted.text}"${extra})`);
   }
   if (text && isEnglish(text)) {
-    lines.push(`>>> ${speaker} wrote in english: reply in proper standard english, normal capitalisation and punctuation. no chale, ei, abeg, pidgin, twi or slang like bro/lol/fr, however the chat above talks.`);
+    lines.push(`>>> ${speaker} wrote in english: reply in proper standard english, in lowercase (capitals only where needed, like acronyms), correct words and grammar. no chale, ei, abeg, pidgin, twi or slang like bro/lol/fr, however the chat above talks.`);
   }
   if (request) {
     // Last on purpose: the model weighs the end of the prompt most, and this
