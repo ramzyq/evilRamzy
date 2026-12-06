@@ -271,6 +271,16 @@ export function createWhatsApp({ onMessage, onJoinedGroup }) {
     }
   }
 
+  async function sendImage(jid, { buffer, mimetype = 'image/jpeg' }, { quoted, caption } = {}) {
+    if (!sock || !connected || !buffer) return null;
+    try {
+      const content = { image: buffer, mimetype, ...(caption ? { caption } : {}) };
+      return await sock.sendMessage(jid, content, quoted ? { quoted } : {});
+    } catch (err) {
+      logger.error({ err: err.message }, 'image send failed');
+      return null;
+    }
+  }
   async function sendDocument(jid, { buffer, fileName, mimetype = 'application/pdf' }, { quoted, caption } = {}) {
     if (!sock || !connected) return null;
     try {
@@ -353,7 +363,7 @@ export function createWhatsApp({ onMessage, onJoinedGroup }) {
   }
 
   return {
-    connect, reply, react, markRead, startTyping, sendDocument, downloadDocument, sendSticker, downloadSticker, extractImages, botNumbers,
+    connect, reply, react, markRead, startTyping, sendDocument, sendImage, downloadDocument, sendSticker, downloadSticker, extractImages, botNumbers,
     isConnected: () => connected,
   };
 }

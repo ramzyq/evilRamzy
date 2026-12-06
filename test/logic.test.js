@@ -1348,7 +1348,9 @@ test('look_up runs Wikipedia + news, hands the model the sources, and only cited
   assert.equal(sent.response.sources[0].text, 'Otumfuo Osei Tutu II is the 16th Asantehene.');
   assert.match(sent.response.sources[1].title, /Asantehene marks 25 years \(MyJoyOnline/);
 
-  // Asked for a link: the cited source goes out.
+  // Asked for a link: the cited source goes out (once it's been checked live).
+  const { _setLive } = await import('../src/linkcheck.js');
+  _setLive('https://en.wikipedia.org/wiki/Osei_Tutu_II', true);
   const wantsOne = { ...situation, text: 'evilramzy who be the asantehene now, send me a link' };
   const linked = await withRoutedFetch([call, answer('Otumfuo Osei Tutu II [[link:1]]')], other, () =>
     think({ chatJid: 'web3', situation: wantsOne, search: true }),
@@ -1358,4 +1360,99 @@ test('look_up runs Wikipedia + news, hands the model the sources, and only cited
   // Asked for a link but nothing cited -> still no links.
   const quiet = await withRoutedFetch([call, answer('Osei Tutu II')], other, () => think({ chatJid: 'web4', situation: wantsOne, search: true }));
   assert.deepEqual(quiet.result.links, []);
+});
+
+// --- Images ----------------------------------------------------------------------
+
+test('image requests: spotted in chat, capped per day, checked, drawn', async () => {
+  const images = await import('../src/images.js');
+  for (const t of ['evilramzy draw me a trotro on the moon', 'can you generate an image of jollof', 'make a logo for my business', 'evilramzy sketch abdul as a superhero']) {
+    assert.ok(images.wantsImage(t), t);
+  }
+  for (const t of ['evilramzy what is an image processing course', 'generate 20 questions on dns', 'send me the pdf', 'the picture was nice']) {
+    assert.ok(!images.wantsImage(t), t);
+  }
+
+  // Off until Cloudflare is configured; the command says so.
+  const run = (text) => commands.handle({ msg: { message: { conversation: text } }, chatJid: 'g@g.us', text, isAdmin: false, senderIds: ['1'] });
+  assert.equal(images.imageGenEnabled(), false);
+  assert.match(run('!image a cat'), /isn't set up/);
+  assert.doesNotMatch(run('!help'), /!image/);
+  config.cloudflare.accountId = 'acc';
+  config.cloudflare.apiToken = 'tok';
+  try {
+    assert.deepEqual(run('!draw a cat in kente'), { image: { prompt: 'a cat in kente' } });
+    assert.match(run('!image'), /draw what\?/);
+    assert.match(run('!help'), /!image <what to draw>/);
+
+    // Daily cap, with slots given back when nothing was made.
+    images._resetImageCap();
+    const limit = config.imageDailyLimit;
+    config.imageDailyLimit = 2;
+    const day = new Date('2026-12-06T10:00:00Z');
+    assert.ok(images.takeImageSlot(day) && images.takeImageSlot(day));
+    assert.equal(images.takeImageSlot(day), false);
+    images.returnImageSlot();
+    assert.ok(images.takeImageSlot(day));
+    assert.ok(images.takeImageSlot(new Date('2026-12-07T00:01:00Z'))); // new day
+    config.imageDailyLimit = limit;
+
+    // The check: refusal passes through, a prompt comes back, junk is an error.
+    assert.deepEqual(await images.prepareImage('x', async () => ({ allowed: false, refusal: 'no nudes abeg' })), { refusal: 'no nudes abeg' });
+    assert.deepEqual(await images.prepareImage('x', async () => ({ allowed: true, prompt: 'a cat in kente, flat illustration' })), { prompt: 'a cat in kente, flat illustration' });
+    assert.deepEqual(await images.prepareImage('x', async () => null), { error: 'check' });
+    assert.match(images.promptCheckText('draw abdul'), /realistic image of a real, identifiable person/);
+
+    // Drawing: success, bad token, out of allowance.
+    const real = globalThis.fetch;
+    const reply = (status, body) => async () => new Response(JSON.stringify(body), { status });
+    try {
+      let seen;
+      globalThis.fetch = async (url, init) => {
+        seen = { url: String(url), init };
+        return new Response(JSON.stringify({ success: true, result: { image: Buffer.from('jpegbytes').toString('base64') } }));
+      };
+      const ok = await images.generateImage('a cat');
+      assert.equal(ok.buffer.toString(), 'jpegbytes');
+      assert.match(seen.url, /accounts\/acc\/ai\/run\/@cf\/black-forest-labs\/flux-1-schnell$/);
+      assert.equal(seen.init.headers.authorization, 'Bearer tok');
+      globalThis.fetch = reply(401, { success: false, errors: [{ message: 'Authentication error' }] });
+      assert.deepEqual(await images.generateImage('a cat'), { error: 'auth' });
+      globalThis.fetch = reply(429, { success: false });
+      assert.deepEqual(await images.generateImage('a cat'), { error: 'quota' });
+      globalThis.fetch = reply(400, { success: false, errors: [{ message: 'you have used up your daily free allocation of 10,000 neurons' }] });
+      assert.deepEqual(await images.generateImage('a cat'), { error: 'quota' });
+    } finally {
+      globalThis.fetch = real;
+    }
+  } finally {
+    config.cloudflare.accountId = '';
+    config.cloudflare.apiToken = '';
+  }
+});
+
+test('replies split on "||" too, so bars never reach the chat', () => {
+  assert.deepEqual(parseOutput('errand boy energy 😂|| calm down chale').bubbles, ['errand boy energy 😂', 'calm down chale']);
+  assert.deepEqual(parseOutput('one | | two|||three').bubbles, ['one', 'two', 'three']);
+  assert.deepEqual(parseOutput('keep | single bars').bubbles, ['keep | single bars']);
+});
+
+test('links: made-up urls are removed, dead and empty pages dropped', async () => {
+  const lc = await import('../src/linkcheck.js');
+  assert.ok(lc.looksDead('404 - Page Not Found'));
+  assert.ok(lc.looksDead('example.com is for sale', ''));
+  assert.ok(lc.looksDead('Spotify', 'Page not found. We can’t seem to find the page'));
+  assert.ok(!lc.looksDead('AGBOVI | Spotify', 'Listen to AGBOVI on Spotify. Artist · 2026'));
+  assert.equal(lc.normalizeUrl('https://A.com/x/#top'), 'https://a.com/x');
+
+  lc._setLive('https://real.example/ok', true);
+  lc._setLive('https://real.example/gone', false);
+  const allowed = new Set(['https://real.example/ok', 'https://real.example/gone'].map(lc.normalizeUrl));
+  const bubbles = await lc.cleanBubbleLinks(
+    ['here https://real.example/ok.', 'and https://made.up/search/09scary', 'https://real.example/gone', 'no links here'],
+    allowed,
+  );
+  assert.deepEqual(bubbles, ['here https://real.example/ok.', 'and', 'no links here']);
+  const kept = await lc.keepLiveLinks([{ url: 'https://real.example/gone' }, { url: 'https://real.example/ok' }]);
+  assert.deepEqual(kept.map((l) => l.url), ['https://real.example/ok']);
 });

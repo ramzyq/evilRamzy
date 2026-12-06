@@ -99,6 +99,14 @@ export const config = {
   webSearch: bool('WEB_SEARCH', true),
   // Free key from tavily.com (1,000 searches a month) for general web search.
   tavilyKey: str('TAVILY_API_KEY', ''),
+  // Making images (!image, "draw me ...") with Flux on Cloudflare Workers AI's
+  // free daily allowance. Needs CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN.
+  imageGen: bool('IMAGE_GEN', true),
+  imageDailyLimit: int('IMAGE_DAILY_LIMIT', 100),
+  cloudflare: {
+    accountId: str('CLOUDFLARE_ACCOUNT_ID', ''),
+    apiToken: str('CLOUDFLARE_API_TOKEN', ''),
+  },
   // Keep up with Ghana and world headlines (free news feeds, every 30 min).
   news: bool('NEWS', true),
   // Largest PDF the bot downloads and sends as a file (OpenStax books are big).
@@ -144,6 +152,7 @@ export function redacted() {
     bookSearch: config.bookSearch,
     webSearch: config.webSearch ? (config.tavilyKey ? 'web + wikipedia + news' : 'wikipedia + news (no TAVILY_API_KEY)') : false,
     news: config.news,
+    images: config.imageGen && Boolean(config.cloudflare.accountId && config.cloudflare.apiToken),
     loginMethod: config.loginMethod,
   };
 }

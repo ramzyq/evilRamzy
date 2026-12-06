@@ -119,7 +119,8 @@ async function fetchPage(startUrl, timeoutMs) {
       url = new URL(resp.headers.get('location'), url).toString();
       continue;
     }
-    if (resp.status === 401 || resp.status === 403) return { error: 'refused' };
+    // 999: LinkedIn's "no bots"; 429: too many requests. The page exists either way.
+    if ([401, 403, 429, 999].includes(resp.status)) return { error: 'refused' };
     if (resp.status === 404 || resp.status === 410) return { error: 'not_found' };
     if (!resp.ok) return { error: 'download' };
 

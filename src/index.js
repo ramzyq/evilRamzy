@@ -21,6 +21,7 @@ import { renderDocument } from './generator/render.js';
 import { parseRequest } from './generator/request.js';
 import { acquireLock, releaseLock } from './lock.js';
 import { newsText, startNews } from './news.js';
+import { generateImage, imageGenEnabled, prepareImage, returnImageSlot, takeImageSlot, wantsImage } from './images.js';
 import { pageForPrompt, readSite, readTarget } from './web.js';
 import { bubbleGapMs, noticeMs } from './pacing.js';
 import { enforceRetention, flush as flushMemory } from './memory.js';
@@ -272,6 +273,11 @@ async function onMessage(msg) {
       if (g === 'warn') await whatsapp.reply(chatJid, pick(RATE_LIMIT_LINES), { quoted: msg });
       if (g === 'ok') await handleRead({ msg, chatJid, ...result.read });
     }
+    if (result.image) {
+      const g = gate(ids, speaker, isAdmin);
+      if (g === 'warn') await whatsapp.reply(chatJid, pick(RATE_LIMIT_LINES), { quoted: msg });
+      if (g === 'ok') await handleImage({ msg, chatJid, request: result.image.prompt });
+    }
     if (result.news) await handleNews({ msg, chatJid, arg: result.news.arg });
     if (result.roast) await handleRoast({ msg, chatJid, ids, isAdmin, speaker, text, targetJid: result.roast.targetJid });
     if (result.find) {
@@ -309,6 +315,11 @@ async function onMessage(msg) {
     const g = gate(ids, speaker, isAdmin);
     if (g === 'warn') await whatsapp.reply(chatJid, pick(RATE_LIMIT_LINES), { quoted: msg });
     if (g !== 'ok') return;
+    // "draw me ..." / "make an image of ...": make the picture.
+    if (imageGenEnabled() && wantsImage(text)) {
+      await handleImage({ msg, chatJid, request: text });
+      return;
+    }
     // A link in the message (or the one it replies to) gets opened and read.
     const link = findLink(text) || findLink(quoted?.text);
     let linked = {};
@@ -603,6 +614,41 @@ async function handleRead({ msg, chatJid, target, quotedText }) {
     await whatsapp.reply(chatJid, part, { quoted: i === 0 ? msg : undefined, typing: i === 0 });
   }
   remember(chatJid, 'You', `[read ${page.url} for them${question ? `: ${question.slice(0, 100)}` : ''}]`, whatsapp.botNumbers());
+}
+
+// --- Images ---------------------------------------------------------------------
+
+const IMAGE_ERRORS = {
+  check: "couldn't work out that picture right now, try again in a bit",
+  auth: "my drawing account isn't working, tell the admin",
+  quota: "i've drawn all i can for today, try again tomorrow",
+  blocked: "can't draw that one",
+  api: "the drawing didn't come out, try again",
+  timeout: 'that took too long, try again',
+};
+
+/** !image / "draw me ...": check the request, draw it, send it. */
+async function handleImage({ msg, chatJid, request }) {
+  void whatsapp.markRead(msg);
+  if (!takeImageSlot()) {
+    await whatsapp.reply(chatJid, IMAGE_ERRORS.quota, { quoted: msg });
+    return;
+  }
+  whatsapp.startTyping(chatJid);
+  const prepared = await prepareImage(request, askJson);
+  if (!prepared.prompt) {
+    returnImageSlot();
+    await whatsapp.reply(chatJid, prepared.refusal || IMAGE_ERRORS[prepared.error] || IMAGE_ERRORS.api, { quoted: msg });
+    return;
+  }
+  const image = await generateImage(prepared.prompt);
+  if (image.error) {
+    if (image.error !== 'quota') returnImageSlot();
+    await whatsapp.reply(chatJid, IMAGE_ERRORS[image.error] ?? IMAGE_ERRORS.api, { quoted: msg });
+    return;
+  }
+  await whatsapp.sendImage(chatJid, image, { quoted: msg });
+  remember(chatJid, 'You', `[sent an image: ${prepared.prompt.slice(0, 120)}]`, whatsapp.botNumbers());
 }
 
 // --- News -----------------------------------------------------------------------

@@ -9,12 +9,13 @@ import { config } from './config.js';
 import { bufferSize, clearBuffer, profileFor, profileText, resetGroup, REVIEW_LINES } from './learning.js';
 import { addLore, forgetLore, loreFor } from './memory.js';
 import { CHAOS } from './policy.js';
+import { imageGenEnabled } from './images.js';
 import { stickerCounts } from './stickers.js';
 import { store } from './store.js';
 import { hasImage, isGroupJid, jidDigits, mentionedJids, quotedInfoOf, unwrapMessage } from './util.js';
 
 const PUBLIC = new Set([
-  'help', 'explain', 'generate', 'gen', 'make', 'style', 'learn', 'roast', 'find', 'book', 'read', 'news', 'spicy', 'flirt', 'optout', 'optin', 'remember', 'lore', 'id', 'whois',
+  'help', 'explain', 'generate', 'gen', 'make', 'style', 'learn', 'roast', 'find', 'book', 'read', 'news', 'image', 'draw', 'imagine', 'spicy', 'flirt', 'optout', 'optin', 'remember', 'lore', 'id', 'whois',
 ]);
 
 /** Commands only admins can run (everyone else is told so). */
@@ -51,6 +52,7 @@ function helpText(isAdmin) {
     `${p()}generate <what> - quiz, notes, slides, flashcards, exam questions or anything else, as pdf / docx / pptx. from a topic, or send/reply to a pdf, slides, doc or picture`,
     `${p()}roast - reply someone's message (or @ them) and i cook them`,
     `${p()}read <link or site> [question] - i open it and tell you what's there (or reply to a message with a link)`,
+    ...(imageGenEnabled() ? [`${p()}image <what to draw> - i make you a picture (or just say "evilramzy draw me ...")`] : []),
     `${p()}news - latest ghana + world headlines (${p()}news ghana / ${p()}news world / ${p()}news <topic>)`,
     `${p()}find <anything> / ${p()}book <title> - if you like commands`,
     `${p()}remember <thing> - save an inside joke`,
@@ -161,6 +163,13 @@ export function handle({ msg, chatJid, text, isAdmin, senderIds }) {
       }
       return { read: { target: rest, quotedText } };
     }
+
+    case 'image':
+    case 'draw':
+    case 'imagine':
+      if (!imageGenEnabled()) return "making images isn't set up on this bot yet";
+      if (!rest) return `draw what? e.g. ${p()}image a trotro flying over accra at sunset, cartoon style`;
+      return { image: { prompt: rest } };
 
     case 'news':
       if (!config.news) return 'news is off on this bot';
@@ -316,6 +325,7 @@ export function handle({ msg, chatJid, text, isAdmin, senderIds }) {
         `link finding: ${config.googleSearch ? 'google search' : config.bookSearch ? 'free book search' : 'off'}`,
         `looking things up: ${config.webSearch ? (config.tavilyKey ? 'web + wikipedia + news' : 'wikipedia + news (no TAVILY_API_KEY, so no general web)') : 'off'}`,
         `news: ${config.news ? 'on' : 'off'}`,
+        `images: ${imageGenEnabled() ? `on (${config.imageDailyLimit} a day)` : 'off'}`,
         `nemesis ids configured: ${config.nemesisNumbers.length}`,
       ]
         .filter(Boolean)

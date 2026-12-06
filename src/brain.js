@@ -12,6 +12,7 @@
  *     a Tavily key is set, reading the best pages.
  */
 import { findFreeBooks } from './books.js';
+import { cleanBubbleLinks, keepLiveLinks, normalizeUrl, URL_RE } from './linkcheck.js';
 import { headlinesForPrompt, todayLine } from './news.js';
 import { lookUp } from './search.js';
 import { config } from './config.js';
@@ -355,8 +356,11 @@ export function parseOutput(raw) {
     .replace(/\[\s*\]/g, '');
 
   let total = 0;
+  // The model is told to use "|||" but sometimes writes "||" (or "| | |"):
+  // any run of two or more bars splits, so bars never reach the chat.
   const bubbles = text
-    .split(BUBBLE_SPLIT)
+    .split(BUBBLE_SPLIT_RE)
+    .map((b) => b.replace(/^\s*\|\s*|\s*\|\s*$/g, ''))
     .map(humanize)
     .filter(Boolean)
     .filter((b) => !SETTINGS_LEAK.test(b))
@@ -381,6 +385,9 @@ export function chooseBookLinks(results, linkRefs) {
     .slice(0, 3)
     .map((b) => ({ url: b.url, title: b.title, pdf: b.pdf && !isBlockedUrl(b.pdf) ? b.pdf : null }));
 }
+
+// "|||" as the model is told, plus the "||" / "| | |" it sometimes writes.
+const BUBBLE_SPLIT_RE = /\s*\|(?:\s*\|)+\s*/;
 
 // --- Calling Gemini -------------------------------------------------------------
 
@@ -683,10 +690,22 @@ export async function think({ chatJid, situation, images = [], search = false })
   // Links only go out when the message asked for one (or it was !find / !book).
   const linkWanted = situation.kind === 'find' || wantsLink(situation.text);
   const found = bookResults.length ? chooseBookLinks(bookResults, out.linkRefs) : await linksFrom(candidate);
-  const links = linkWanted ? found : [];
+  // Links may only come from somewhere real (results, a page read, the chat),
+  // and every one is opened first: made-up and dead links never go out.
+  const allowed = new Set(
+    [
+      ...bookResults.map((r) => r.url),
+      ...found.map((l) => l.url),
+      ...[situation.text, situation.quoted?.text, situation.page].flatMap((t) => String(t ?? '').match(URL_RE) ?? []),
+    ]
+      .filter(Boolean)
+      .map(normalizeUrl),
+  );
+  const bubbles = await cleanBubbleLinks(out.bubbles, allowed);
+  const links = linkWanted ? await keepLiveLinks(found) : [];
   if (links.length) logger.info({ links: links.length }, 'answer comes with links');
-  if (!out.bubbles.length && !out.react && !out.stickerWant && !links.length) return { ok: false, reason: 'empty' };
-  return { ok: true, bubbles: out.bubbles, react: out.react, stickerWant: out.stickerWant, links };
+  if (!bubbles.length && !out.react && !out.stickerWant && !links.length) return { ok: false, reason: 'empty' };
+  return { ok: true, bubbles, react: out.react, stickerWant: out.stickerWant, links };
 }
 
 /**
