@@ -387,7 +387,7 @@ ${page}
     lines.push(`(football question: call the football tool first and answer from it: live/latest by default, a past day only if they named one. your memory of results and fixtures is out of date, never answer scores from it.)`);
   }
   if (gpaAsk) {
-    lines.push('(gpa / class-of-degree question: call gpa_calculator with every number they gave, now or earlier in this chat (it remembers nothing between calls), and answer from its result. never do the gpa maths yourself. if it says numbers are missing, ask for them in one short line.)');
+    lines.push('(gpa / class-of-degree question: call gpa_calculator with every number they gave, now or earlier in this chat (it remembers nothing between calls), and answer from its result. never do the gpa maths yourself, and never ask for credit hours (it does not need them). if they only say their level and the class they want, call it with done_level and target: it gives the minimum they need right now. if it says numbers are missing, ask for them in one short line.)');
   }
   if (live) lines.push(`LIVE DATA (fetched just now: use these exact numbers, don't guess others):\n${live}`);
 

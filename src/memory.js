@@ -103,6 +103,17 @@ export function recentLinesBy(chatJid, ids, limit = 6) {
     .join('\n');
 }
 
+/**
+ * Recent lines (texts only) from these people, newest last, no older than
+ * `withinMs`: for "back to this question"-style follow-ups.
+ */
+export function recentTextsBy(chatJid, ids, { limit = 4, withinMs = 15 * 60_000, now = Date.now() } = {}) {
+  return (db.chats[chatJid]?.transcript ?? [])
+    .filter((l) => l.ids.some((d) => ids.includes(d)) && now - (l.at ?? 0) <= withinMs)
+    .slice(-limit)
+    .map((l) => l.text);
+}
+
 export function nameFor(chatJid, digits) {
   const lines = db.chats[chatJid]?.transcript ?? [];
   for (let i = lines.length - 1; i >= 0; i -= 1) {

@@ -261,6 +261,39 @@ export function plan({ levelGpas = [], cgpa, through, target, coursesPerSemester
   return { ok: true, text: lines.join('\n'), fgpaSoFar: round2(soFar), required };
 }
 
+/**
+ * No GPA given, only how far they are: the lowest weighted GPA they can have
+ * right now and still make each class (with straight A's from here), plus
+ * what the rest would take from a few starting points.
+ */
+export function minimumNow({ through, target } = {}) {
+  const done = SEMESTERS.filter((s) => s.level < through.level || (s.level === through.level && (through.semester === 0 || s.semester <= through.semester)));
+  const doneW = done.reduce((n, s) => n + s.w, 0);
+  const leftW = TOTAL_WEIGHT - doneW;
+  if (!done.length || leftW <= 0) {
+    return 'they have finished everything: their final FGPA decides the class (First 3.60, Upper 3.00, Lower 2.00, Third 1.50, Pass 1.00). ask for it.';
+  }
+  const doneName = `L${through.level}${through.semester ? ` sem ${through.semester}` : ''}`;
+  const lines = [`done up to ${doneName}: that's ${fmt((doneW / TOTAL_WEIGHT) * 100).replace(/\.00$/, '')}% of the final FGPA (UG weights 1:1:2:2), the remaining ${fmt((leftW / TOTAL_WEIGHT) * 100).replace(/\.00$/, '')}% is still to come.`];
+  const wanted = parseTarget(target);
+  for (const t of wanted ? [wanted] : CLASSES.slice(0, 3)) {
+    const min = (t.min * TOTAL_WEIGHT - 4 * leftW) / doneW;
+    const label = t.number ? t.name : `${t.name} (${fmt(t.min)})`;
+    if (min <= 0) {
+      lines.push(`${label}: still possible from any GPA right now, if they get straight A's from here.`);
+      continue;
+    }
+    lines.push(`${label}: the lowest weighted GPA they can have right now and still make it is ${fmt(Math.ceil(min * 100 - 1e-9) / 100)}, and only with straight A's (4.0) in every remaining semester.`);
+    const examples = [3.0, 3.3, 3.6, 3.8].filter((g) => g >= min);
+    for (const g of examples) {
+      const r = (t.min * TOTAL_WEIGHT - doneW * g) / leftW;
+      lines.push(`  with ${fmt(g)} now -> ${r <= 1 ? 'just pass everything' : `need ${fmt(Math.ceil(r * 100 - 1e-9) / 100)} every remaining semester`}`);
+    }
+  }
+  lines.push('no credit hours needed. for their exact number, ask for their CGPA (or each level\'s GPA).');
+  return lines.join('\n');
+}
+
 /** "level 300 second sem" / "l2 sem 1" / "300" -> { level, semester } or null. */
 export function parseThrough(text) {
   const t = String(text ?? '').toLowerCase();
@@ -343,10 +376,12 @@ export function gpaTool(args = {}) {
   if (wantsPlan) {
     if (levelGpas.length || (cgpa !== undefined && through)) {
       out.push(plan({ levelGpas, cgpa, through, target: args.target, coursesPerSemester: args.courses_per_semester }).text);
+    } else if (through) {
+      out.push(minimumNow({ through, target: args.target }));
     } else if (cgpa !== undefined) {
       out.push(`have their CGPA (${fmt(cgpa)}, ${classFor(cgpa)} if it held) but not how far they are: ask which level/semester they've finished.`);
     } else if (!out.length) {
-      out.push("no numbers yet: ask for their CGPA and the level/semester they have finished (or each level's GPA), and the class they want.");
+      out.push("no numbers yet: ask which level/semester they have finished and the class they want (their CGPA too if they know it). never ask for credit hours.");
     }
   }
   return {

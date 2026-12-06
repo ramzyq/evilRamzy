@@ -30,7 +30,7 @@ import { remindersCommand, setReminder, startReminders, wantsReminder } from './
 import { toSticker, wantsSticker } from './stickermaker.js';
 import { textToVoice, voiceEnabled, voiceStyleFrom, wantsVoiceReply } from './voice.js';
 import { bubbleGapMs, noticeMs } from './pacing.js';
-import { enforceRetention, flush as flushMemory } from './memory.js';
+import { enforceRetention, flush as flushMemory, recentTextsBy } from './memory.js';
 import { GPA_ASK, introMessage, wantsCourseSlides, wantsLink } from './persona.js';
 import * as library from './library.js';
 import { asksGroup, createPolicy } from './policy.js';
@@ -434,7 +434,7 @@ async function onMessage(msg) {
     await speak({
       chatJid,
       msg,
-      situation: { ...base, ...linked, kind: inGroup ? 'direct' : 'dm', voice, songHunt, live, voiceReply, gpaAsk: GPA_ASK.test(text) },
+      situation: { ...base, ...linked, kind: inGroup ? 'direct' : 'dm', voice, songHunt, live, voiceReply, gpaAsk: gpaTalk(chatJid, text, quoted, ids) },
       withImages: imageAttached,
       media,
       // The model only searches when the message calls for it. Course slides
@@ -865,6 +865,17 @@ async function handleRemind({ msg, chatJid, request, speaker }) {
   const line = await setReminder({ request, chatJid, userJid: senderJid(msg), name: speaker, ask: askJson });
   await whatsapp.reply(chatJid, line, { quoted: msg, typing: false });
   remember(chatJid, 'You', line, whatsapp.botNumbers());
+}
+
+// --- GPA ------------------------------------------------------------------------------
+
+/**
+ * Is this about GPA? The message itself, the one it replies to, or the last
+ * few lines between this person and the bot ("back to this question").
+ */
+function gpaTalk(chatJid, text, quoted, ids) {
+  if (GPA_ASK.test(text) || GPA_ASK.test(quoted?.text ?? '')) return true;
+  return recentTextsBy(chatJid, [...ids, ...whatsapp.botNumbers()], { limit: 6 }).some((t) => GPA_ASK.test(t));
 }
 
 // --- File library ---------------------------------------------------------------------

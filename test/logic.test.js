@@ -1960,3 +1960,24 @@ test('creator: only a confirmed number gets the creator line', async () => {
     config.creatorName = before;
   }
 });
+
+test('gpa: only a level and a target gives the minimum GPA needed right now', async () => {
+  const { gpaTool } = await import('../src/gpa.js');
+  // "level 300 first sem, no exams yet, what's the minimum gpa for first class?"
+  // (3.6*6 - 4*4) / 2 = 2.8, with straight A's in L300 and L400.
+  const r = gpaTool({ done_level: 200, target: 'first class' });
+  assert.match(r.text, /First Class \(3\.60\): the lowest weighted GPA they can have right now and still make it is 2\.80/);
+  assert.match(r.text, /with 3\.00 now -> need 3\.90 every remaining semester/);
+  assert.doesNotMatch(r.text, /no numbers yet/);
+  const { situationBrief } = await import('../src/persona.js');
+  assert.match(situationBrief({ kind: 'direct', speaker: 'A', text: 'x', gpaAsk: true }), /never ask for credit hours/);
+});
+
+test('recentTextsBy: recent lines from these people only, newest last', () => {
+  const now = Date.now();
+  memory.remember('follow@g.us', 'Ramzy', 'level 300 first sem, minimum gpa for first class?', ['111']);
+  memory.remember('follow@g.us', 'Ama', 'lol', ['222']);
+  memory.remember('follow@g.us', 'Ramzy', 'back to this question', ['111']);
+  assert.deepEqual(memory.recentTextsBy('follow@g.us', ['111'], { now }), ['level 300 first sem, minimum gpa for first class?', 'back to this question']);
+  assert.deepEqual(memory.recentTextsBy('follow@g.us', ['111'], { now: now + 60 * 60_000 }), []); // too old
+});
