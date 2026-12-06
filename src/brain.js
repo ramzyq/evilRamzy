@@ -14,6 +14,7 @@
 import { findFreeBooks } from './books.js';
 import { cleanBubbleLinks, keepLiveLinks, normalizeUrl, URL_RE } from './linkcheck.js';
 import { headlinesForPrompt, todayLine } from './news.js';
+import { plainMath } from './mathtext.js';
 import { lookUp } from './search.js';
 import { config } from './config.js';
 import { logger } from './logger.js';
@@ -251,7 +252,7 @@ export function buildRequest({
 
 /** Make one bubble read like a text, not like a chatbot. */
 export function humanize(text) {
-  let out = String(text ?? '').trim();
+  let out = plainMath(String(text ?? '')).trim();
   const name = config.botName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   out = out.replace(new RegExp(`^\\[?(${name}|You)\\]?\\s*:\\s*`, 'i'), ''); // speaker labels
   out = out.replace(/^#+\s+/gm, ''); // markdown headings
@@ -760,7 +761,7 @@ const WHATSAPP_CHUNK = 3000; // characters per message; long explanations are sp
 
 /** Markdown the model may still use -> WhatsApp formatting. Code blocks are left alone. */
 export function toWhatsAppFormat(text) {
-  return String(text ?? '')
+  return plainMath(String(text ?? ''))
     .split(/(```[\s\S]*?```)/g)
     .map((part, i) => {
       if (i % 2 === 1) return part; // inside a code block

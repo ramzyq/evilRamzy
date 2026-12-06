@@ -283,6 +283,18 @@ export function createWhatsApp({ onMessage, onJoinedGroup }) {
       return null;
     }
   }
+  async function sendVoice(jid, { buffer, seconds }, { quoted } = {}) {
+    if (!sock || !connected || !buffer) return null;
+    try {
+      await sock.sendPresenceUpdate('recording', jid).catch(() => {});
+      await sleep(Math.min(4000, 800 + seconds * 120));
+      await sock.sendPresenceUpdate('paused', jid).catch(() => {});
+      return await sock.sendMessage(jid, { audio: buffer, mimetype: 'audio/ogg; codecs=opus', ptt: true, seconds }, quoted ? { quoted } : {});
+    } catch (err) {
+      logger.error({ err: err.message }, 'voice note send failed');
+      return null;
+    }
+  }
   async function sendDocument(jid, { buffer, fileName, mimetype = 'application/pdf' }, { quoted, caption } = {}) {
     if (!sock || !connected) return null;
     try {
@@ -410,7 +422,7 @@ export function createWhatsApp({ onMessage, onJoinedGroup }) {
   }
 
   return {
-    connect, reply, react, markRead, startTyping, sendDocument, sendImage, downloadDocument, sendSticker, downloadSticker, extractImages, extractAudio, imageBuffer, botNumbers,
+    connect, reply, react, markRead, startTyping, sendDocument, sendImage, downloadDocument, sendSticker, sendVoice, downloadSticker, extractImages, extractAudio, imageBuffer, botNumbers,
     isConnected: () => connected,
   };
 }

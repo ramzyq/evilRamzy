@@ -16,6 +16,7 @@
     "@whiskeysockets/baileys": "^7.0.1",
     "docx": "^9.16.2",
     "dotenv": "^16.4.5",
+    "fontkit": "^3.0.0",
     "jszip": "^3.10.2",
     "pdf-lib": "^1.17.1",
     "pdfkit": "^0.21.0",

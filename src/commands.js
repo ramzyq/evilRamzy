@@ -10,6 +10,7 @@ import { bufferSize, clearBuffer, profileFor, profileText, resetGroup, REVIEW_LI
 import { addLore, forgetLore, loreFor } from './memory.js';
 import { CHAOS } from './policy.js';
 import { imageGenEnabled } from './images.js';
+import { ffmpegPath, voiceEnabled } from './voice.js';
 import { stickerCounts } from './stickers.js';
 import { store } from './store.js';
 import { hasImage, isGroupJid, jidDigits, mentionedJids, quotedInfoOf, unwrapMessage } from './util.js';
@@ -58,7 +59,8 @@ function helpText(isAdmin) {
     `${p()}quiz [topic] - quiz battle, first right answer gets the point (${p()}quiz 10 networking). ${p()}leaderboard for the week`,
     `${p()}remind <what> <when> - i tag you when it's time (or "evilramzy remind me to ... friday 6pm"). ${p()}reminders to see / cancel`,
     `${p()}sticker - reply a picture and i make it a sticker${imageGenEnabled() ? ' (or ' + p() + 'sticker <idea> and i draw one)' : ''}`,
-    `voice notes - send me one (reply me or in dm) and i'll answer it. ${p()}transcribe on a voice note writes it out`,
+    `voice notes - send me one (reply me or in dm) and i'll answer it${voiceEnabled() ? ' (in a voice note too)' : ''}. ${p()}transcribe on a voice note writes it out`,
+    ...(voiceEnabled() ? ['say "evilramzy reply in a voice note" and i talk back 🎙️'] : []),
     `${p()}song <lyrics or description> - i find the song. or reply a voice note of someone singing/humming with ${p()}song`,
     `${p()}cedi [amount currency] - today's rates (${p()}cedi 50 usd). ${p()}score [team] - latest result + next match (black stars by default)`,
     `${p()}find <anything> / ${p()}book <title> - if you like commands`,
@@ -364,6 +366,7 @@ export function handle({ msg, chatJid, text, isAdmin, senderIds }) {
         `looking things up: ${config.webSearch ? (config.tavilyKey ? 'web + wikipedia + news' : 'wikipedia + news (no TAVILY_API_KEY, so no general web)') : 'off'}`,
         `news: ${config.news ? 'on' : 'off'}`,
         `images: ${imageGenEnabled() ? `on (${config.imageDailyLimit} a day)` : 'off'}`,
+        `voice replies: ${voiceEnabled() ? `on (${config.voiceName}${config.voiceBack ? ', answers voice notes with voice' : ''})` : config.voiceReplies && !ffmpegPath() ? 'off (ffmpeg not installed)' : 'off'}`,
         `nemesis ids configured: ${config.nemesisNumbers.length}`,
       ]
         .filter(Boolean)

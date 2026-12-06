@@ -107,6 +107,11 @@ export const config = {
     accountId: str('CLOUDFLARE_ACCOUNT_ID', ''),
     apiToken: str('CLOUDFLARE_API_TOKEN', ''),
   },
+  // Voice-note replies (Gemini speech + ffmpeg): when someone asks for one,
+  // and (VOICE_BACK) when someone sends the bot a voice note.
+  voiceReplies: bool('VOICE_REPLIES', true),
+  voiceBack: bool('VOICE_BACK', true),
+  voiceName: str('VOICE_NAME', 'Puck'),
   // Keep up with Ghana and world headlines (free news feeds, every 30 min).
   news: bool('NEWS', true),
   // Largest PDF the bot downloads and sends as a file (OpenStax books are big).

@@ -113,6 +113,9 @@ The bot builds its own sticker stash:
 ## Voice notes
 Send the bot a voice note (in a DM, or as a reply to one of its messages) and it listens and answers, in the language you spoke. Tag it while replying to someone else's voice note to ask about that one. `!transcribe` (or `!tr`) on a voice note writes it out word for word, with an English translation for Twi/Pidgin/Ga/Ewe and a short summary for long ones (lecture recordings up to 10 minutes). Voice notes nobody sent to the bot are never downloaded or sent to Google.
 
+## Voice replies
+Ask "evilramzy reply in a voice note" (or "voice note me", "talk to me") and the answer comes back as a real WhatsApp voice note, in a relaxed Ghanaian voice; send it a voice note and it answers with one too (`VOICE_BACK`). Uses Gemini's speech models on the same free key, plus **ffmpeg** on the laptop to make the voice-note format: `winget install Gyan.FFmpeg`. Without ffmpeg it just replies in text; `!status` says which.
+
 ## Quiz battles
 `!quiz [number] [topic]` (e.g. `!quiz 10 networking`, or `!quiz` for a general mix): multiple-choice questions one at a time, 45 seconds each. Reply with the letter; first right answer gets the point, one try per person per question. `!leaderboard` (`!lb`) shows the week's points (it starts fresh every Monday). `!stopquiz` ends it (whoever started it, or an admin).
 

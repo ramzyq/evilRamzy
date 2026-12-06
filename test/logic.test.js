@@ -1609,3 +1609,64 @@ test('new commands parse', () => {
   assert.deepEqual(run('!sticker'), { sticker: { prompt: '' } });
   assert.match(run('!help'), /!quiz[\s\S]*!remind[\s\S]*!sticker[\s\S]*!transcribe[\s\S]*!song[\s\S]*!cedi/);
 });
+
+test('maths: latex becomes plain symbols, money and code are left alone', async () => {
+  const { plainMath } = await import('../src/mathtext.js');
+  const cases = [
+    [String.raw`let $g$ be the statement`, 'let g be the statement'],
+    [String.raw`$x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}$`, 'x = (-b ± √(b² - 4ac))/(2a)'],
+    [String.raw`$\frac{1}{2} + \frac{3}{4}$`, '½ + ¾'],
+    [String.raw`$$\int_0^1 x^2 \, dx = \frac{1}{3}$$`, '∫₀¹ x² dx = ⅓'],
+    [String.raw`if \(x \leq 5\) then \(x^{10} \neq 0\)`, 'if x ≤ 5 then x¹⁰ ≠ 0'],
+    ['water is H_2O and x^2 + y^2 = z^2', 'water is H₂O and x² + y² = z²'],
+    [String.raw`$\theta = 30^\circ$, $\sin\theta = \frac{1}{2}$`, 'θ = 30°, sin θ = ½'],
+    [String.raw`$x \in \mathbb{R}$`, 'x ∈ ℝ'],
+    ['it costs $50 and $5 extra', 'it costs $50 and $5 extra'],
+    ['use `a^2` here', 'use `a^2` here'],
+    ['snake_case_var and file_name stay', 'snake_case_var and file_name stay'],
+  ];
+  for (const [input, want] of cases) assert.equal(plainMath(input), want, input);
+  // chat bubbles and long answers both go through it
+  assert.deepEqual(parseOutput(String.raw`the answer is $x^2$|||so $\frac{1}{2}$`).bubbles, ['the answer is x²', 'so ½']);
+});
+
+test('pdfs keep maths symbols and twi letters', async () => {
+  const { cleanDocument } = await import('../src/generator/generate.js');
+  const doc = cleanDocument({ title: 'T', sections: [{ heading: 'h', blocks: [
+    { type: 'paragraph', text: '$x^2$ and ɛyɛ dɛ' },
+    { type: 'code', text: 'total = $price * 2' },
+  ] }] });
+  assert.equal(doc.sections[0].blocks[0].text, 'x² and ɛyɛ dɛ');
+  assert.equal(doc.sections[0].blocks[1].text, 'total = $price * 2');
+  const { renderPdf } = await import('../src/generator/render.js');
+  const pdf = await renderPdf(doc);
+  assert.equal(pdf.subarray(0, 4).toString(), '%PDF');
+});
+
+test('pidgin is ghanaian: the prompt says so, and ghanaian markers count as local speech', async () => {
+  const { systemPrompt, isEnglish } = await import('../src/persona.js');
+  const sp = systemPrompt({});
+  assert.match(sp, /ghanaian pidgin, not nigerian/);
+  assert.match(sp, /NEVER use: omo, wahala/);
+  assert.match(sp, /NEVER latex/);
+  assert.ok(!isEnglish('masa the thing no easy kraa'));
+  assert.ok(!isEnglish('aswear i no fit come'));
+  assert.ok(isEnglish('what time is the lecture tomorrow'));
+});
+
+test('voice replies: intent, cleanup for speech, audio decoding, prompt line', async () => {
+  const v = await import('../src/voice.js');
+  for (const t of ['evilramzy reply in a voice note', 'voice note me the answer', 'send me a vn', 'evilramzy talk to me', 'answer with voice abeg']) assert.ok(v.wantsVoiceReply(t), t);
+  for (const t of ['i sent a voice note earlier', 'what is a vector', 'his voice is nice']) assert.ok(!v.wantsVoiceReply(t), t);
+  assert.equal(v.speakable('hey 😂 *look* https://x.com/a|||ok [[react:🔥]]'), 'hey look. ok');
+  // WAV header -> pcm + rate; raw L16 -> rate from the mime type
+  const pcm = Buffer.alloc(480);
+  const wav = Buffer.alloc(44 + pcm.length);
+  wav.write('RIFF', 0); wav.writeUInt32LE(36 + pcm.length, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(24000, 24); wav.writeUInt16LE(16, 34);
+  wav.write('data', 36); wav.writeUInt32LE(pcm.length, 40);
+  assert.deepEqual(v.decodeAudio(wav), { pcm, rate: 24000 });
+  assert.equal(v.decodeAudio(pcm, 'audio/L16;codec=pcm;rate=16000').rate, 16000);
+  const { situationBrief } = await import('../src/persona.js');
+  assert.match(situationBrief({ kind: 'direct', speaker: 'Ama', text: 'reply in a voice note', voiceReply: true }), /SENT AS A VOICE NOTE/);
+});

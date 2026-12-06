@@ -8,6 +8,7 @@
  * The answer key is built here from the questions, so it can never drift
  * out of sync, and the result is validated before anything is rendered.
  */
+import { plainMath } from '../mathtext.js';
 import { callWithFallback, generationConfigFor, reasonFor, safetySettings } from '../brain.js';
 import { logger } from '../logger.js';
 import { store } from '../store.js';
@@ -154,6 +155,7 @@ export function generationPrompt({ kind, count, ask, format, hasSource, sourceLa
     `the result will be delivered as a ${String(format).toUpperCase()} file.`,
     kindInstructions(kind, count),
     'write in clear english (unless the request asks for another language). plain text in every field: no markdown symbols like ** or #.',
+    'maths in plain text with real symbols (x², H₂O, √2, π, ½, ≤, ≠, ×, θ, ∫, Σ, 30°, (a+b)/(2c)): never latex or $...$.',
     `the request: "${ask}"`,
   ].join('\n\n');
 }
@@ -270,25 +272,26 @@ function fromDocument(raw) {
 
 /** Drop empty or malformed parts so renderers never trip over them. */
 export function cleanDocument(doc) {
+  const m = (s) => plainMath(str(s));
   const sections = (Array.isArray(doc?.sections) ? doc.sections : [])
     .map((s) => ({
-      heading: str(s?.heading),
+      heading: m(s?.heading),
       blocks: (Array.isArray(s?.blocks) ? s.blocks : [])
         .filter((b) => b && BLOCK_TYPES.includes(b.type))
         .map((b) => ({
           ...b,
-          text: str(b.text),
-          items: strs(b.items),
-          options: strs(b.options).map(bareOption),
-          explanation: str(b.explanation),
-          term: str(b.term),
-          front: str(b.front),
-          back: str(b.back),
+          text: b.type === 'code' ? str(b.text) : m(b.text),
+          items: strs(b.items).map(plainMath),
+          options: strs(b.options).map(bareOption).map(plainMath),
+          explanation: m(b.explanation),
+          term: m(b.term),
+          front: m(b.front),
+          back: m(b.back),
         }))
         .filter((b) => b.text || b.items.length || b.front || b.term),
     }))
     .filter((s) => s.blocks.length);
-  return { title: str(doc?.title) || 'Study material', subtitle: str(doc?.subtitle), sections };
+  return { title: m(doc?.title) || 'Study material', subtitle: m(doc?.subtitle), sections };
 }
 
 /** Model JSON for a kind -> common document, or null if it's not usable. */

@@ -27,6 +27,7 @@ import { cediText, liveForPrompt, scoreText } from './live.js';
 import { createQuiz, parseQuizArgs, QUIZ_SCHEMA, quizPrompt, validQuestions } from './quiz.js';
 import { remindersCommand, setReminder, startReminders, wantsReminder } from './reminders.js';
 import { toSticker, wantsSticker } from './stickermaker.js';
+import { textToVoice, voiceEnabled, wantsVoiceReply } from './voice.js';
 import { bubbleGapMs, noticeMs } from './pacing.js';
 import { enforceRetention, flush as flushMemory } from './memory.js';
 import { introMessage, wantsCourseSlides, wantsLink } from './persona.js';
@@ -182,6 +183,16 @@ async function speak({ chatJid, msg, situation, withImages = false, search = fal
     const line = FAILURE_LINES[result.reason];
     if (line && ASKED_KINDS.includes(situation.kind)) await whatsapp.reply(chatJid, line, { quoted: msg });
     return;
+  }
+  if (situation.voiceReply && result.bubbles?.length) {
+    const spoken = result.bubbles.join(' ');
+    const clip = await textToVoice(spoken);
+    if (!clip.error && (await whatsapp.sendVoice(chatJid, clip, { quoted: msg }))) {
+      remember(chatJid, 'You', `[voice note] ${spoken}`, whatsapp.botNumbers());
+      if (result.links?.length) await deliver({ chatJid, msg, result: { links: result.links, bubbles: [] }, kind: situation.kind });
+      return;
+    }
+    logger.warn({ why: clip.error ?? 'send' }, 'voice reply fell back to text');
   }
   await deliver({ chatJid, msg, result, kind: situation.kind, mention });
 }
@@ -398,10 +409,12 @@ async function onMessage(msg) {
     const voice = media.length ? (ownAudio ? 'own' : 'quoted') : null;
     const songHunt = SONG_ASK.test(text);
     const live = text ? await liveForPrompt(text) : '';
+    // Answer out loud when asked to, or when they sent a voice note (VOICE_BACK).
+    const voiceReply = voiceEnabled() && (wantsVoiceReply(text) || (voice === 'own' && config.voiceBack));
     await speak({
       chatJid,
       msg,
-      situation: { ...base, ...linked, kind: inGroup ? 'direct' : 'dm', voice, songHunt, live },
+      situation: { ...base, ...linked, kind: inGroup ? 'direct' : 'dm', voice, songHunt, live, voiceReply },
       withImages: imageAttached,
       media,
       // The model only searches when the message calls for it. Course slides

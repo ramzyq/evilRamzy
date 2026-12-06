@@ -5,6 +5,7 @@
  */
 import fs from 'node:fs';
 import PDFDocument from 'pdfkit';
+import * as fontkit from 'fontkit';
 import {
   AlignmentType, BorderStyle, Document, Footer, HeadingLevel, Packer, PageNumber, Paragraph,
   ShadingType, Table, TableCell, TableRow, TextRun, WidthType,
@@ -38,6 +39,10 @@ export function fileNameFor(title, format) {
 
 const FONT_SETS = [
   {
+    regular: 'C:/Windows/Fonts/segoeui.ttf', bold: 'C:/Windows/Fonts/segoeuib.ttf',
+    italic: 'C:/Windows/Fonts/segoeuii.ttf', mono: 'C:/Windows/Fonts/consola.ttf',
+  },
+  {
     regular: 'C:/Windows/Fonts/arial.ttf', bold: 'C:/Windows/Fonts/arialbd.ttf',
     italic: 'C:/Windows/Fonts/ariali.ttf', mono: 'C:/Windows/Fonts/consola.ttf',
   },
@@ -64,8 +69,13 @@ export function renderPdf(doc) {
     const F = fonts
       ? (pdf.registerFont('R', fonts.regular), pdf.registerFont('B', fonts.bold), pdf.registerFont('I', fonts.italic), pdf.registerFont('M', fonts.mono), { R: 'R', B: 'B', I: 'I', M: 'M' })
       : { R: 'Helvetica', B: 'Helvetica-Bold', I: 'Helvetica-Oblique', M: 'Courier' };
-    // Without a Unicode font, keep to characters the built-in fonts can draw.
-    const t = (s) => (fonts ? String(s ?? '') : String(s ?? '').replace(/[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF•–—‘’“”€…]/g, '?'));
+    // Without a Unicode font, keep to characters the built-in fonts can draw;
+    // with one, drop what it can't draw (emoji) instead of printing boxes.
+    const face = fonts ? fontkit.openSync(fonts.regular) : null;
+    const drawable = (ch) => ch === '\n' || ch === '\t' || face.hasGlyphForCodePoint(ch.codePointAt(0));
+    const t = (s) => (fonts
+      ? [...String(s ?? '')].filter(drawable).join('').replace(/[ \t]{2,}/g, ' ')
+      : String(s ?? '').replace(/[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF•–—‘’“”€…]/g, '?'));
     const width = pdf.page.width - pdf.page.margins.left - pdf.page.margins.right;
     const left = pdf.page.margins.left;
     const bottom = () => pdf.page.height - pdf.page.margins.bottom;
