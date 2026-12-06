@@ -775,6 +775,33 @@ test('assistant first: questions get a "just answer it" instruction; flirting on
   assert.doesNotMatch(situationBrief({ kind: 'direct', speaker: 'A', text: 'evilramzy roast abdul' }), noRoast);
   assert.doesNotMatch(situationBrief({ kind: 'direct', speaker: 'A', text: 'evilramzy cook him' }), noRoast);
   assert.ok(systemPrompt().includes('good news (passed an exam'));
+});
+
+test('music questions also search music sites; results merged without repeats', async () => {
+  const { webQueries, mergeResults } = await import('../src/search.js');
+  assert.deepEqual(webQueries('agbovi musician ghana'), ['agbovi songs spotify audiomack', 'agbovi musician ghana']);
+  assert.deepEqual(webQueries('KiDi new song'), ['KiDi songs spotify audiomack', 'KiDi new song']);
+  assert.deepEqual(webQueries('who is the asantehene'), ['who is the asantehene']);
+  assert.deepEqual(webQueries('artist'), ['artist']); // nothing left to search for
+  const merged = mergeResults([[{ url: 'a' }, { url: 'b' }], [{ url: 'b' }, { url: 'c' }, {}]]);
+  assert.deepEqual(merged.map((r) => r.url), ['a', 'b', 'c']);
+});
+
+test('english in (right or wrong) -> proper english out; pidgin and twi are mirrored', async () => {
+  const { situationBrief, isEnglish } = await import('../src/persona.js');
+  for (const t of ['who is agbovi the musician', 'pls who sing that song i no remember the name', '@233200000000 what time is the exam', 'Can you explain recursion?']) {
+    assert.ok(isEnglish(t), t);
+  }
+  for (const t of ['chale who be agbovi', 'abeg wetin dey happen', 'ɛte sɛn', 'ei this guy', 'how far, you dey?', 'me ka sɛ', '😂😂', '']) {
+    assert.ok(!isEnglish(t), t);
+  }
+  const english = />>> A wrote in english: reply in proper standard english/;
+  assert.match(situationBrief({ kind: 'direct', speaker: 'A', text: 'who is agbovi the musician' }), english);
+  assert.doesNotMatch(situationBrief({ kind: 'direct', speaker: 'A', text: 'chale who be agbovi' }), english);
+  const sp = systemPrompt();
+  assert.ok(sp.includes('english in (even broken or misspelled english) -> proper, well-written standard english out'));
+  assert.ok(!sp.includes('a "chale" or "ei" now and then is fine'));
+  assert.ok(sp.includes('never accuse them of making it up'));
   const prompt = systemPrompt();
   assert.ok(prompt.includes('first and foremost you\'re genuinely useful'));
   assert.ok(prompt.includes('you are an assistant first, not a roast bot'));

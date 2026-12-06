@@ -133,7 +133,13 @@ const LOOKUP_TOOL = {
   parameters: {
     type: 'object',
     properties: {
-      query: { type: 'string', description: 'What to search for, as a short search query, e.g. "KNUST 2026 admission cut off points".' },
+      query: {
+        type: 'string',
+        description:
+          'A short, specific search query. Say what kind of thing it is, in the words a page about it would use: ' +
+          'a musician -> "NAME songs artist" (or "NAME spotify"), a school -> "NAME school admission", a place -> "NAME town ghana". ' +
+          'e.g. "KNUST 2026 admission cut off points".',
+      },
       recent: { type: 'boolean', description: 'true for news and current events (what happened, latest, today, this week).' },
     },
     required: ['query'],
@@ -544,8 +550,11 @@ async function runTools(calls, offset0 = 0) {
         sources: sources.map((s) => ({ n: offset + s.n, kind: s.kind, title: s.title, ...(s.text ? { text: s.text } : {}) })),
         note: sources.length
           ? 'answer from these sources, in your own words and your usual style. prefer the newest for anything that changes. ' +
-            "if they don't answer it, say you couldn't find it rather than guessing. cite a source with [[link:n]] only if it's worth opening."
-          : "nothing found. say you couldn't find anything on it; don't make anything up.",
+            "if they're about something else (a different person with the same name, say), look_up once more with different, more specific words " +
+            "(e.g. add songs/artist/spotify for a musician). if still nothing, say you couldn't find it rather than guessing. " +
+            "cite a source with [[link:n]] only if it's worth opening."
+          : "nothing found. try once more with different, more specific words; if still nothing, say plainly you couldn't find it and ask for a detail " +
+            "that would help (a song, where they heard of it). don't make anything up.",
       };
     } else if (call.name === BOOK_TOOL.name) {
       const query = String(call.args?.query ?? '').slice(0, 200);

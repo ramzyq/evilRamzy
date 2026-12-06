@@ -92,6 +92,33 @@ export async function wikipedia(query, limit = 2) {
   }
 }
 
+// Musicians are easy to miss: a plain name search finds whoever else shares
+// the name (a referee, a LinkedIn profile). Their music pages don't say
+// "musician", so search those sites too.
+const MUSIC = /\b(musicians?|artistes?|artists?|singers?|rappers?|songs?|music|albums?|tracks?|beats?)\b/gi;
+
+/** The web searches to run for a query: itself, plus a music-site search for music questions. */
+export function webQueries(query) {
+  const q = String(query ?? '').trim();
+  if (!q.match(MUSIC)) return [q];
+  const name = q.replace(MUSIC, ' ').replace(/\b(ghana(ian)?|the|who is|who's|new)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  return name ? [`${name} songs spotify audiomack`, q] : [q];
+}
+
+/** Several result lists as one, in order, each address once. */
+export function mergeResults(lists) {
+  const seen = new Set();
+  const out = [];
+  for (const list of lists) {
+    for (const r of list) {
+      if (!r?.url || seen.has(r.url)) continue;
+      seen.add(r.url);
+      out.push(r);
+    }
+  }
+  return out;
+}
+
 /**
  * Look something up everywhere at once. Returns numbered sources:
  * [{ n, kind: 'web' | 'wiki' | 'news', title, url, text }].
@@ -104,11 +131,13 @@ export async function lookUp(query, { recent = false } = {}) {
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.sources;
 
   const started = Date.now();
-  const [web, wiki, news] = await Promise.all([
-    webSearch(q),
+  const queries = webQueries(q);
+  const [webLists, wiki, news] = await Promise.all([
+    Promise.all(queries.map(webSearch)),
     recent ? Promise.resolve([]) : wikipedia(q),
     searchNews(q, recent ? 8 : 4),
   ]);
+  const web = mergeResults(webLists);
 
   // Open the top results and read them; fall back to the search snippet.
   const usable = web.filter((r) => !isBlockedUrl(r.url)).slice(0, 6);

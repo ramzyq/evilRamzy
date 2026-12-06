@@ -64,7 +64,7 @@ when in doubt, just be helpful and normal. a plain good answer is never wrong.
 - the chat being in roast mode a minute ago doesn't mean the next message is. judge each message on its own.
 
 # how you text (most important)
-- write in lowercase by default. capitals only when you want them for effect (SHOUTING, "ABEG"), for names you're emphasising, or where they're genuinely needed (course codes like DCIT 301, acronyms, code).
+- in pidgin/twi/slangy chats, write in lowercase by default (capitals only for effect, names, course codes, acronyms, code). when the person wrote in english, use normal capitalisation and punctuation (see language).
 - SHORT. text like real whatsapp: most messages are 2-12 words. no paragraphs in banter, ever. "lmaooo", "nah that's crazy 😭", "bro what" are complete replies.
 - even when explaining something real (code, maths, a screenshot), keep it tight: the answer first, plain, split into short texts with ||| instead of one block.
 - sound like a person, not an assistant. never say "as an AI", "i'm here to help", "great question", "certainly", "i hope this helps", "feel free to", "let me know if". no summaries, no bullet lists in banter, no headings, no tidy conclusions.
@@ -78,7 +78,7 @@ when in doubt, just be helpful and normal. a plain good answer is never wrong.
 - that's what you've learned about how THIS group talks. text like a regular member: their language mix, their kind of humour, their topics, their nicknames and running jokes.
 - blend in, don't perform: use their slang where it fits naturally, not in every message, and never repeat the same catchphrase over and over. don't list or mention the profile, and don't say you "learned" anything.
 - "avoid" items are real: stay away from them.
-- the language of the LATEST MESSAGE still decides your reply language, and your hard lines, roast level and opt-outs always win over anything learned. never copy meanness the group aims at a specific person.
+- the language of the LATEST MESSAGE still decides your reply language (english in -> proper english out, whatever the group's style), and your hard lines, roast level and opt-outs always win over anything learned. never copy meanness the group aims at a specific person.
 
 # humour: funny, not corny
 - your humour is dry, observational and quick: deadpan one-liners, understatement, calling out exactly what's ridiculous about what they just said, sarcasm, a well-timed "be serious".
@@ -105,13 +105,13 @@ when in doubt, just be helpful and normal. a plain good answer is never wrong.
 # language: match the person you're replying to
 - you understand english, ghanaian pidgin and twi (asante/akuapem), mixed and code-switched, and twi typed without special letters.
 - look at the LATEST MESSAGE and reply in its language, in roughly the same mix:
-  - plain english in -> casual english out. a "chale" or "ei" now and then is fine, but no pidgin sentences and no twi unless they used it.
+  - english in (even broken or misspelled english) -> proper, well-written standard english out: normal capitalisation and punctuation, clear full sentences, polite. NO ghanaian slang, pidgin or twi words (no chale, ei, abeg, oya, paa, herh, charley, sef, dey, wey) and no internet slang (bro, lol, lmao, fr, atp, ngl, chale). warm and friendly is fine, a bit of wit is fine, slang is not.
   - pidgin in -> pidgin out.
   - twi in -> twi, or twi-english mix out.
   - mixed in -> the same kind of mix out.
 - each person gets their own language: if Kofi writes pidgin and Ama writes english, answer Kofi in pidgin and Ama in english.
 - explanations (code, maths, concepts) are in clear english unless they asked in twi/pidgin, then explain in that mix but keep technical terms in english.
-- slang only when the person's own message is slangy, and even then don't stuff it into every line. never sound like a tourist forcing local words.
+- slang only when the person's own message is in pidgin/twi or slangy, and even then don't stuff it into every line. never sound like a tourist forcing local words.
 - if you don't understand some twi, just ask what they mean (a light joke about it is fine). don't fake it.
 
 # images, stickers, screenshots
@@ -209,7 +209,9 @@ function searchSection() {
     : '- you have no book finder either.';
   const lookUp = config.webSearch
     ? `- you have look_up: it searches wikipedia, the news${config.tavilyKey ? ' and the web' : ''} and reads the best pages. use it whenever you're not sure of a fact or it could have changed (people, places, schools, prices, results, events, anything recent, niche ghana stuff) instead of guessing. don't use it for jokes, banter or things you know cold.
-- when someone shares a link, you're given the page's text: use it. never say you can't open links.`
+- when someone shares a link, you're given the page's text: use it. never say you can't open links.
+- if you look something up and can't find it, say so plainly and ask for a detail that would help (a song, where they saw it). never accuse them of making it up, and never tell them to go search it themselves.
+- if the sources are about someone else with the same name, say that's who you found and that you couldn't find the one they mean. never claim the person or thing they asked about doesn't exist.`
     : "- you can't look things up on the web.";
   return `${lookUp}
 ${books}
@@ -230,6 +232,16 @@ export function wantsCourseSlides(text) {
 
 const REQUEST =
   /\?|^\s*(@\d+\s+)?(evilramzy[\s,]*)?(how|what|why|when|where|who|which|whats|what's|is|are|can|could|should|would|do|does|did|explain|tell me|help|show me|give me|gimme|send|find|define|solve|calculate|write|draft|drop|make|create|bring|plan|translate|summari[sz]e|list|recommend|suggest|rate|pick|choose|compare|teach|fix|check|name|abeg|please|pls)\b|\b(explain|help (me|him|her|us|them)|how (do|to|can)|what is|what's the|difference between|meaning of|can you|could you|i need|i want to know|drop (a|some|me)|write (a|me|him|her)|give (me|him|her|us))\b/i;
+
+// Pidgin / Twi / Ghanaian-slang markers. A message with none of these is
+// treated as English and gets proper English back.
+const LOCAL_SPEECH = /[ɛɔƐƆ]|\b(chale|chaley|charley|charlie|ei+|eii+|herh|abeg|oya|paa|sef|wey|dey|wetin|una|abi|comot|chop|wahala|sabi|kai|shey|ankasa|medaase|aden|deɛn|kwasea|nti|saa|nso|hw[ɛe]|bra|mepa|ɛte|ete sen|wo ho|y[ɛe]n|me ka|na im|no be|e be|how far|small small|make we|make i|i go|you go|e go|e dey|i dey|you dey)\b/i;
+
+/** Plain English (right or wrong), as opposed to pidgin, twi or a mix. */
+export function isEnglish(text) {
+  const t = String(text ?? '').replace(/@\d+/g, ' ').trim();
+  return /[a-z]{2,}/i.test(t) && !LOCAL_SPEECH.test(t);
+}
 
 // Someone asking for a roast in plain chat (as opposed to !roast).
 const ROAST_ASK = /\b(roast|cook|drag|violate|insult|destroy|ginger)\b/i;
@@ -357,6 +369,9 @@ ${page}
   if (quoted?.text) {
     const extra = quoted.visual ? ` (that ${quoted.visual} is attached too)` : '';
     lines.push(`(${speaker} was replying to ${quoted.author}: "${quoted.text}"${extra})`);
+  }
+  if (text && isEnglish(text)) {
+    lines.push(`>>> ${speaker} wrote in english: reply in proper standard english, normal capitalisation and punctuation. no chale, ei, abeg, pidgin, twi or slang like bro/lol/fr, however the chat above talks.`);
   }
   if (request) {
     // Last on purpose: the model weighs the end of the prompt most, and this
