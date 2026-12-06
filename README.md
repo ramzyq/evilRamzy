@@ -26,6 +26,8 @@ A WhatsApp group member who happens to be a bot, and an assistant first: questio
 - Quote-replies sometimes in groups, rarely in DMs
 - No assistant phrases ("great question", "i hope this helps"), no em dashes, no bullet-point answers to banter
 
+**Its creator:** set `CREATOR_NAME` and the bot names that person when asked who made it. Set `CREATOR_NUMBERS` too (your number and the IDs `!id` shows) and it knows when its creator is the one talking: loyal and friendly, but no special powers. Anyone else who claims to be the creator gets called out, because a display name proves nothing.
+
 It never brings up being a bot. If someone *sincerely* asks whether it's a bot, it admits it in character instead of claiming to be human.
 
 ## 18+ and flirting (on by default)

@@ -281,7 +281,8 @@ async function onMessage(msg) {
         visual: quoted.visualKind,
       }
     : null;
-  const base = { speaker, text, quoted: quotedCtx, visual, roastLevel: store.roastLevel(chatJid), ...flagsFor(chatJid, ids) };
+  const creator = !nemesis && ids.some((d) => config.creatorNumbers.includes(d));
+  const base = { speaker, text, quoted: quotedCtx, visual, roastLevel: store.roastLevel(chatJid), creator, ...flagsFor(chatJid, ids) };
 
   // --- Commands (never from the nemesis) -----------------------------------
   if (!nemesis && text.startsWith(config.commandPrefix)) {

@@ -52,6 +52,9 @@ export const config = {
   // talking about or to a real Ramzy never wakes it.
   botAliases: wordList('BOT_ALIASES', botName),
   creatorName: str('CREATOR_NAME'),
+  // The creator's WhatsApp number(s) / LIDs: only messages from these are
+  // treated as coming from them (a display name proves nothing).
+  creatorNumbers: numberList('CREATOR_NUMBERS'),
 
   nemesisName: str('NEMESIS_NAME', 'Steeze Smartbot'),
   // The rival bot's number(s) and/or LID digits. Use !whois on one of its
