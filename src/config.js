@@ -116,6 +116,10 @@ export const config = {
   news: bool('NEWS', true),
   // Largest PDF the bot downloads and sends as a file (OpenStax books are big).
   maxPdfMb: int('MAX_PDF_MB', 100),
+  // Group file library: documents posted in groups, kept to find again.
+  library: bool('LIBRARY', true),
+  libraryMb: int('LIBRARY_MB', 2048),
+  libraryMaxFileMb: int('LIBRARY_MAX_FILE_MB', 100),
 
   userRateLimit: int('USER_RATE_LIMIT', 6),
   userRateWindowMs: int('USER_RATE_WINDOW_MIN', 10) * 60_000,
@@ -157,6 +161,7 @@ export function redacted() {
     bookSearch: config.bookSearch,
     webSearch: config.webSearch ? (config.tavilyKey ? 'web + wikipedia + news' : 'wikipedia + news (no TAVILY_API_KEY)') : false,
     news: config.news,
+    library: config.library ? `${config.libraryMb} MB` : false,
     images: config.imageGen && Boolean(config.cloudflare.accountId && config.cloudflare.apiToken),
     loginMethod: config.loginMethod,
   };

@@ -122,6 +122,25 @@ Ask "evilramzy reply in a voice note" (or "voice note me", "talk to me") and the
 ## Reminders
 "evilramzy remind me to submit the assignment friday 6pm", or `!remind call mum in 2 hours`. The bot tags you in the same chat when it's time. `!reminders` lists yours, `!reminders cancel 2` (or `cancel all`) removes them. Up to 10 per person; they survive restarts (one that came due while the bot was off is sent late, up to 12 hours).
 
+## GPA calculator (University of Ghana rules)
+`!gpa A 3 B+ 3 C 2` works out a semester GPA: grade then credits, marks like `72` work too, and credits default to 3. You can also just ask: "evilramzy my cgpa is 3.2 after level 200, what do i need for first class?" or give each level's GPA ("l100 3.6, l200 3.3") for an exact answer. It replies with where you stand, the GPA you need every remaining semester for the class you want (or every class), and an example grade mix such as "4 A's + 2 B+'s out of 6 courses". It also tells you when a class is out of reach or already secured.
+
+The model never does the maths itself. It hands the numbers to a calculator (`src/gpa.js`) built on the UG undergraduate regulations:
+- Grades: A 80–100 = 4.0, B+ 75–79 = 3.5, B 70–74 = 3.0, C+ 65–69 = 2.5, C 60–64 = 2.0, D+ 55–59 = 1.5, D 50–54 = 1.0, E 45–49 = 0.5 (a fail), F = 0. X, Z and I count as 0, and AUDI isn't counted.
+- The FGPA weights the level GPAs **1:1:2:2** for Levels 100–400 (Level 100 counts), so Level 300 and 400 count double.
+- Classes: First 3.60+, Second Upper 3.00+, Second Lower 2.00+, Third 1.50+, Pass 1.00+.
+- It assumes equal credits per semester and no resits. With only a CGPA, each finished semester is taken at that CGPA.
+
+Nobody's grades are kept: nothing is saved or logged. It only uses what's in the current conversation, so in a new chat, give your numbers again.
+
+## File library
+Every document posted in a group (PDFs, slides, Word files, past questions; not photos or videos) is kept in `data/library/`, Steeze Smartbot's uploads included. It indexes each file by its name, its caption and what the sender said in the 3 minutes before posting (often "dcit 201 slides 👇"), and picks out course codes like `DCIT 201` / `ugrc110`.
+- `!files` lists the latest, `!files dcit 201 slides` searches, and `!file 12` sends file 12.
+- Ask for one in chat, tagged ("evilramzy send the ugrc 110 pq") or not ("anyone get the dcit 201 slides?"). When a file matches clearly it sends that file; when several fit it lists them. Untagged requests get an answer in any group not set to chaos 0. With no match the bot replies as usual.
+- The same file posted twice is stored once. Executables (.exe, .apk, scripts…) are never kept.
+- `!files delete 12`: whoever posted it, or an admin. `!library off` (admin) stops collecting in that group; the saved files stay.
+- Limits: `LIBRARY_MB` (default 2048) across all groups, with the oldest files dropped first, and `LIBRARY_MAX_FILE_MB` (default 100) per file. `LIBRARY=false` turns it off everywhere. Files posted while the bot was offline aren't picked up.
+
 ## Stickers from pictures
 Reply to a picture with `!sticker` or "make this a sticker" and it comes back as a WhatsApp sticker. With image-making on, `!sticker <idea>` draws one first.
 
@@ -155,8 +174,8 @@ The hourly cap matters. Steeze Smartbot answers anything that replies to it, so 
 
 You don't need any of these to talk to it.
 
-Everyone: `!help`, `!explain`, `!generate`, `!style`, `!learn me off/on`, `!roast` (reply to someone), `!read`, `!news`, `!image`, `!find`, `!book`, `!remember`, `!lore`, `!spicy on/off`, `!flirt on/off`, `!optout` / `!optin` (being roasted), `!id`, `!whois`
-Admins: `!chaos 0-3`, `!roastmode 0-3`, `!learn on/off/reset`, `!spicymode on/off`, `!forget <n>`, `!intro`, `!off`, `!on`, `!mute`, `!unmute`, `!status`
+Everyone: `!help`, `!explain`, `!generate`, `!gpa`, `!files`, `!file <n>`, `!library`, `!style`, `!learn me off/on`, `!roast` (reply to someone), `!read`, `!news`, `!image`, `!find`, `!book`, `!remember`, `!lore`, `!spicy on/off`, `!flirt on/off`, `!optout` / `!optin` (being roasted), `!id`, `!whois`
+Admins: `!library on/off`, `!files delete <n>` (any file), `!chaos 0-3`, `!roastmode 0-3`, `!learn on/off/reset`, `!spicymode on/off`, `!forget <n>`, `!intro`, `!off`, `!on`, `!mute`, `!unmute`, `!status`
 
 ## Setup
 

@@ -19,6 +19,7 @@ const DEFAULTS = {
   usage: { month: monthKey(), tokens: 0, requests: 0 },
   quiz: {}, // group jid -> { week, scores: { personKey: { name, points } } }
   reminders: [], // { id, chatJid, userJid, name, what, at }
+  library: {}, // group jid -> false when an admin switched the file library off
 };
 
 /** "2026-W49": quiz leaderboards start fresh every week (Monday, Ghana time = UTC). */
@@ -148,6 +149,15 @@ export const store = {
     return state.reminders.length !== before;
   },
   dueReminders: (now = Date.now()) => (state.reminders ?? []).filter((r) => r.at <= now),
+
+  // --- file library ---------------------------------------------------------
+  libraryOn: (jid) => state.library?.[jid] !== false,
+  setLibrary(jid, on) {
+    state.library = { ...(state.library ?? {}) };
+    if (on) delete state.library[jid];
+    else state.library[jid] = false;
+    save();
+  },
 
   capReached() {
     return config.monthlyTokenCap > 0 && this.usage().tokens >= config.monthlyTokenCap;

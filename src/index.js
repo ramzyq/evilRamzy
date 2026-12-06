@@ -31,7 +31,8 @@ import { toSticker, wantsSticker } from './stickermaker.js';
 import { textToVoice, voiceEnabled, voiceStyleFrom, wantsVoiceReply } from './voice.js';
 import { bubbleGapMs, noticeMs } from './pacing.js';
 import { enforceRetention, flush as flushMemory } from './memory.js';
-import { introMessage, wantsCourseSlides, wantsLink } from './persona.js';
+import { GPA_ASK, introMessage, wantsCourseSlides, wantsLink } from './persona.js';
+import * as library from './library.js';
 import { asksGroup, createPolicy } from './policy.js';
 import { addSticker, markUsed, startDescriber, stickerFile } from './stickers.js';
 import { store } from './store.js';
@@ -244,6 +245,12 @@ async function onMessage(msg) {
       return;
     }
   }
+  // --- File library ---------------------------------------------------------
+  // Documents posted in a group are kept so people can find them later
+  // (Steeze Smartbot's uploads too). Downloaded in the background.
+  if (inGroup && !store.isMuted(ids)) collectLibraryFile({ msg, chatJid, speaker, ids, text });
+  if (inGroup && text) lastTextBy.set(`${chatJid}|${ids[0] ?? speaker}`, { text, at: Date.now() });
+
   if (!text && !imageAttached && !ownAudio) return;
 
   const visual = visualKind(msg); // 'image' | 'sticker' | null
@@ -313,6 +320,14 @@ async function onMessage(msg) {
       whatsapp.startTyping(chatJid);
       const line = result.cedi ? await cediText(result.cedi.args) : await scoreText(result.score.args);
       await whatsapp.reply(chatJid, line, { quoted: msg, typing: false });
+    }
+    if (result.sendFile) await sendLibraryFile({ msg, chatJid, id: result.sendFile.id });
+    if (result.gpa) {
+      const g = gate(ids, speaker, isAdmin);
+      if (g === 'warn') await whatsapp.reply(chatJid, pick(RATE_LIMIT_LINES), { quoted: msg });
+      if (g === 'ok') {
+        await speak({ chatJid, msg, situation: { ...base, kind: inGroup ? 'direct' : 'dm', text: result.gpa.ask, gpaAsk: true } });
+      }
     }
     if (result.leaderboard) await whatsapp.reply(chatJid, leaderboardText(chatJid), { quoted: msg, typing: false });
     if (result.stopQuiz) {
@@ -393,6 +408,8 @@ async function onMessage(msg) {
       await handleSticker({ msg, chatJid, prompt: '' });
       return;
     }
+    // "anyone get the dcit 201 slides?": a file posted here before.
+    if (inGroup && library.asksForFile(text) && (await answerFromLibrary({ msg, chatJid, text }))) return;
     // "draw me ..." / "make an image of ...": make the picture.
     if (imageGenEnabled() && wantsImage(text)) {
       await handleImage({ msg, chatJid, request: text });
@@ -416,7 +433,7 @@ async function onMessage(msg) {
     await speak({
       chatJid,
       msg,
-      situation: { ...base, ...linked, kind: inGroup ? 'direct' : 'dm', voice, songHunt, live, voiceReply },
+      situation: { ...base, ...linked, kind: inGroup ? 'direct' : 'dm', voice, songHunt, live, voiceReply, gpaAsk: GPA_ASK.test(text) },
       withImages: imageAttached,
       media,
       // The model only searches when the message calls for it. Course slides
@@ -427,6 +444,13 @@ async function onMessage(msg) {
   }
 
   if (!inGroup) return;
+
+  // --- Someone asked the group for a file that was posted here before --------
+  // Useful enough to answer untagged, except when the group set chaos 0.
+  if (text && chaos > 0 && library.asksForFile(text) && asksGroup(text) && gate(ids, speaker, isAdmin) === 'ok'
+      && (await answerFromLibrary({ msg, chatJid, text }))) {
+    return;
+  }
 
   // --- Someone asked the group for something findable -----------------------
   if (text && wantsLink(text) && asksGroup(text) && policy.assistAllowed(chatJid, chaos)) {
@@ -840,6 +864,78 @@ async function handleRemind({ msg, chatJid, request, speaker }) {
   const line = await setReminder({ request, chatJid, userJid: senderJid(msg), name: speaker, ask: askJson });
   await whatsapp.reply(chatJid, line, { quoted: msg, typing: false });
   remember(chatJid, 'You', line, whatsapp.botNumbers());
+}
+
+// --- File library ---------------------------------------------------------------------
+
+const lastTextBy = new Map(); // "group|person" -> { text, at }: what they said just before a file
+const CONTEXT_MS = 3 * 60_000;
+
+function collectLibraryFile({ msg, chatJid, speaker, ids, text }) {
+  if (!config.library || !store.libraryOn(chatJid) || !store.groupEnabled(chatJid)) return;
+  const doc = library.libraryDocument(unwrapMessage(msg.message));
+  if (!doc) return;
+  const before = lastTextBy.get(`${chatJid}|${ids[0] ?? speaker}`);
+  const context = before && Date.now() - before.at < CONTEXT_MS ? before.text : '';
+  void (async () => {
+    const file = await whatsapp.downloadDocument(msg, config.libraryMaxFileMb * 1024 * 1024);
+    if (!file?.buffer) return;
+    library.addFile({
+      chatJid,
+      buffer: file.buffer,
+      fileName: file.fileName,
+      mimetype: file.mimetype,
+      caption: text,
+      context,
+      by: speaker,
+      byIds: ids,
+      at: Number(msg.messageTimestamp) * 1000 || Date.now(),
+    });
+  })().catch((err) => logger.warn({ err: err.message }, 'library save failed'));
+}
+
+async function sendLibraryFile({ msg, chatJid, id }) {
+  const got = library.getFile(chatJid, id);
+  if (!got) {
+    await whatsapp.reply(chatJid, `no file ${id} here. ${config.commandPrefix}files to see what's saved`, { quoted: msg, typing: false });
+    return;
+  }
+  void whatsapp.markRead(msg);
+  const sent = await whatsapp.sendDocument(
+    chatJid,
+    { buffer: got.buffer, fileName: got.entry.name, mimetype: got.entry.mimetype || 'application/octet-stream' },
+    { quoted: msg },
+  );
+  if (!sent) await whatsapp.reply(chatJid, "couldn't send it, try again in a bit", { quoted: msg, typing: false });
+}
+
+/**
+ * Answer a request for a file from the library: the file itself when one
+ * match stands out, a short numbered list when several fit. False when
+ * nothing fits well enough (the normal reply then goes ahead).
+ */
+async function answerFromLibrary({ msg, chatJid, text }) {
+  const matches = library.confidentMatches(chatJid, text);
+  if (!matches.length) return false;
+  const [best, next] = matches;
+  if (!next || best.score > next.score) {
+    void whatsapp.markRead(msg);
+    whatsapp.startTyping(chatJid);
+    const got = library.getFile(chatJid, best.id);
+    if (!got) return false;
+    const sent = await whatsapp.sendDocument(
+      chatJid,
+      { buffer: got.buffer, fileName: got.entry.name, mimetype: got.entry.mimetype || 'application/octet-stream' },
+      { quoted: msg, caption: `this one? ${best.by ? `${best.by} posted it ` : 'posted here '}${library.ago(best.at)} (file ${best.id})` },
+    );
+    if (!sent) return false;
+    remember(chatJid, 'You', `[sent the file "${best.name}" from the group files]`, whatsapp.botNumbers());
+    return true;
+  }
+  const list = [`found these in the files posted here:`, ...matches.map(library.line), '', `${config.commandPrefix}file <number> and i send it`].join('\n');
+  await whatsapp.reply(chatJid, list, { quoted: msg, typing: false });
+  remember(chatJid, 'You', list, whatsapp.botNumbers());
+  return true;
 }
 
 // --- Quizzes ---------------------------------------------------------------------------

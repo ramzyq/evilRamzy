@@ -13,10 +13,13 @@ import { imageGenEnabled } from './images.js';
 import { ffmpegPath, voiceEnabled } from './voice.js';
 import { stickerCounts } from './stickers.js';
 import { store } from './store.js';
+import { gpaCommand } from './gpa.js';
+import * as library from './library.js';
 import { hasImage, isGroupJid, jidDigits, mentionedJids, quotedInfoOf, unwrapMessage } from './util.js';
 
 const PUBLIC = new Set([
   'help', 'explain', 'generate', 'gen', 'make', 'style', 'learn', 'roast', 'find', 'book', 'read', 'news', 'image', 'draw', 'imagine',
+  'gpa', 'cgpa', 'files', 'file', 'library',
   'quiz', 'leaderboard', 'lb', 'stopquiz', 'remind', 'reminders', 'sticker', 'cedi', 'rate', 'convert', 'score', 'song', 'transcribe', 'tr', 'spicy', 'flirt', 'optout', 'optin', 'remember', 'lore', 'id', 'whois',
 ]);
 
@@ -57,6 +60,8 @@ function helpText(isAdmin) {
     ...(imageGenEnabled() ? [`${p()}image <what to draw> - i make you a picture (or just say "evilramzy draw me ...")`] : []),
     `${p()}news - latest ghana + world headlines (${p()}news ghana / ${p()}news world / ${p()}news <topic>)`,
     `${p()}quiz [topic] - quiz battle, first right answer gets the point (${p()}quiz 10 networking). ${p()}leaderboard for the week`,
+    `${p()}gpa A 3 B+ 3 C 2 - semester gpa from grades (or marks) and credits. or ask me "my cgpa is 3.2 after level 200, what do i need for first class?" (UG rules)`,
+    `${p()}files <words> - find a file someone posted here (${p()}files dcit 201 slides). ${p()}file <number> sends it`,
     `${p()}remind <what> <when> - i tag you when it's time (or "evilramzy remind me to ... friday 6pm"). ${p()}reminders to see / cancel`,
     `${p()}sticker - reply a picture and i make it a sticker${imageGenEnabled() ? ' (or ' + p() + 'sticker <idea> and i draw one)' : ''}`,
     `voice notes - send me one (reply me or in dm) and i'll answer it${voiceEnabled() ? ' (in a voice note too)' : ''}. ${p()}transcribe on a voice note writes it out`,
@@ -82,6 +87,7 @@ function helpText(isAdmin) {
       `${p()}roastmode 0-3 - how hard i roast in this chat (off / mild / normal / savage)`,
       `${p()}learn on / off / reset - learning this group's style (reset forgets it)`,
       `${p()}spicymode on/off - 18+ in this group (on by default)`,
+      `${p()}library on/off - keep files posted here for ${p()}files (on by default). ${p()}files delete <number> removes one`,
       `${p()}forget <number> - delete a memory (numbers from ${p()}lore)`,
       `${p()}off / ${p()}on - shut me up / let me loose here`,
       `${p()}mute / ${p()}unmute - reply to or @ someone`,
@@ -184,6 +190,64 @@ export function handle({ msg, chatJid, text, isAdmin, senderIds }) {
     case 'news':
       if (!config.news) return 'news is off on this bot';
       return { news: { arg: rest } };
+
+    case 'gpa':
+    case 'cgpa': {
+      if (!rest) {
+        return [
+          '*gpa (UG rules)*',
+          `${p()}gpa A 3 B+ 3 C 2 - semester gpa (grade then credits; marks like 72 work too, credits default to 3)`,
+          'or just ask me: "evilramzy my cgpa is 3.2 after level 200, what do i need for first class?" or give each level\'s gpa for an exact answer',
+          'UG weights levels 100:200:300:400 as 1:1:2:2. first class 3.60+, second upper 3.00+, second lower 2.00+, third 1.50+, pass 1.00+',
+          "i don't keep anyone's grades",
+        ].join('\n');
+      }
+      // A plain list of grades is worked out here; anything else goes to the
+      // chat model, which calls the same calculator.
+      return gpaCommand(rest) ?? { gpa: { ask: rest } };
+    }
+
+    case 'files': {
+      if (!inGroup) return 'the file library is per group. use it in the group';
+      const del = rest.match(/^(delete|remove|del|rm)\s+#?(\d+)$/i);
+      if (del) {
+        const outcome = library.deleteFile(chatJid, del[2], senderIds, isAdmin);
+        return outcome === 'ok' ? `deleted file ${del[2]}` : outcome === 'gone' ? `no file ${del[2]} here` : 'only whoever posted it (or an admin) can delete that one';
+      }
+      const get = rest.match(/^(get\s+)?#?(\d+)$/i);
+      if (get) return { sendFile: { id: Number(get[2]) } };
+      const count = library.fileCount(chatJid);
+      if (!count) {
+        return store.libraryOn(chatJid) && config.library
+          ? 'no files saved here yet. anything people post from now on (pdfs, slides, docs) i keep, so you can find it later'
+          : 'the file library is off in this group';
+      }
+      if (!rest) {
+        return [`*latest files* (${count} saved)`, ...library.recent(chatJid, 10).map(library.line), '', `${p()}file <number> to get one, ${p()}files <words> to search`].join('\n');
+      }
+      const found = library.search(chatJid, rest, 8);
+      if (!found.length) return `nothing matching "${rest}" in the files posted here. ${p()}files shows the latest`;
+      return [...found.map(library.line), '', `${p()}file <number> to get it`].join('\n');
+    }
+
+    case 'file': {
+      if (!inGroup) return 'the file library is per group. use it in the group';
+      const id = rest.match(/^#?(\d+)$/)?.[1];
+      if (!id) return `${p()}file <number>. ${p()}files <words> finds the number`;
+      return { sendFile: { id: Number(id) } };
+    }
+
+    case 'library': {
+      if (!inGroup) return 'the file library is per group. use it in the group';
+      const want = onOff(rest);
+      if (want === null) {
+        const on = config.library && store.libraryOn(chatJid);
+        return `file library is ${on ? 'on' : 'off'} here: ${library.fileCount(chatJid)} files saved.${isAdmin ? ` ${p()}library on/off to change` : ''}`;
+      }
+      if (!isAdmin) return "that one's for admins only";
+      store.setLibrary(chatJid, want);
+      return want ? 'ok, i keep files posted here from now on' : 'ok, i stop keeping files posted here (the saved ones stay; admins can delete with ' + p() + 'files delete <number>)';
+    }
 
     case 'quiz':
       if (!inGroup) return 'quizzes are for groups. start one in the group';

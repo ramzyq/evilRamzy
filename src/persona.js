@@ -246,6 +246,9 @@ const REQUEST =
 // treated as English and gets proper English back.
 const LOCAL_SPEECH = /[ɛɔƐƆ]|\b(chale|chaley|charley|charlie|ei+|eii+|herh|abeg|oya|paa|sef|wey|dey|wetin|una|abi|comot|chop|wahala|sabi|kai|shey|ankasa|medaase|aden|deɛn|kwasea|nti|saa|nso|hw[ɛe]|bra|mepa|ɛte|ete sen|wo ho|y[ɛe]n|me ka|na im|no be|e be|how far|small small|make we|make i|i go|you go|e go|e dey|i dey|you dey|masa|aswear|kraa|dier|de[ɛe]|ankasa|nkoaa|ma guy|my gee|i no fit|e no easy|palava|sika)\b/i;
 
+// GPA, CGPA and class-of-degree talk (UG style).
+export const GPA_ASK = /\b(c?gpa|fgpa|cwa|grade points?|first class|second class|2nd class|(second|2nd) (upper|lower)|third class|class of degree|graduate with)\b/i;
+
 // Questions about matches, scores and teams.
 export const FOOTBALL_ASK = /\b(score[sd]?|scoreline|match(es)?|game|fixtures?|result|won|win|lose|lost|beat|draw|drew|played|playing|kick ?off|goals?|scorers?|scored|lineup|table|standings?|log|league|derby|vs\.?|versus|against|ft|half ?time|ucl|epl|afcon|champions league|premier league|black stars|kotoko|hearts)\b/i;
 
@@ -293,7 +296,7 @@ export function situationBrief({
   kind, speaker, text, quoted, roastTarget, roastContext,
   spicy = true, flirt = true, visual = null, webSearch = false, bookSearch = false, lookUp = false, roastLevel = 2,
   today = '', headlines = '', page = '', pageError = '',
-  voice = null, songHunt = false, live = '', voiceReply = false,
+  voice = null, songHunt = false, live = '', voiceReply = false, gpaAsk = false,
 }) {
   const lines = [];
   if (today) lines.push(`(right now it's ${today}, Ghana time.)`);
@@ -379,6 +382,9 @@ ${page}
   }
   if (lookUp && FOOTBALL_ASK.test(String(text ?? ''))) {
     lines.push(`(football question: call the football tool first and answer from it: live/latest by default, a past day only if they named one. your memory of results and fixtures is out of date, never answer scores from it.)`);
+  }
+  if (gpaAsk) {
+    lines.push('(gpa / class-of-degree question: call gpa_calculator with every number they gave, now or earlier in this chat (it remembers nothing between calls), and answer from its result. never do the gpa maths yourself. if it says numbers are missing, ask for them in one short line.)');
   }
   if (live) lines.push(`LIVE DATA (fetched just now: use these exact numbers, don't guess others):\n${live}`);
 

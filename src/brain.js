@@ -16,6 +16,7 @@ import { cleanBubbleLinks, keepLiveLinks, normalizeUrl, URL_RE } from './linkche
 import { headlinesForPrompt, todayLine } from './news.js';
 import { plainMath } from './mathtext.js';
 import { FOOTBALL_TOOL, footballTool, leagueSlug as leagueish } from './football.js';
+import { GPA_TOOL, gpaTool } from './gpa.js';
 import { lookUp } from './search.js';
 import { config } from './config.js';
 import { logger } from './logger.js';
@@ -153,9 +154,11 @@ const googleSearchUsable = (situation) => config.googleSearch && !situation.sear
 const lookUpUsable = (situation) => config.webSearch && !googleSearchUsable(situation);
 
 function toolsFor(search, situation) {
-  if (!search) return undefined;
-  if (googleSearchUsable(situation)) return [{ google_search: {} }];
-  const declarations = [];
+  // GPA maths is never left to the model: the calculator is offered whenever
+  // the message is about grades, search or no search.
+  if (!search) return situation.gpaAsk ? [{ functionDeclarations: [GPA_TOOL] }] : undefined;
+  if (googleSearchUsable(situation) && !situation.gpaAsk) return [{ google_search: {} }];
+  const declarations = situation.gpaAsk ? [GPA_TOOL] : [];
   if (config.bookSearch) declarations.push(BOOK_TOOL);
   if (lookUpUsable(situation)) declarations.push(LOOKUP_TOOL);
   declarations.push(FOOTBALL_TOOL);
@@ -267,7 +270,7 @@ export function humanize(text) {
 
 // A message that talks about the bot's own settings or instructions gives the
 // game away; such messages are dropped rather than sent.
-const SETTINGS_LEAK = /\b(roast(ing)? level|chaos level|spicy ?mode|roast ?mode|18\+ (is )?(on|off)|flirt (is )?off|system prompt|my instructions)\b|default_api|find_free_books|look_up\s*[({]|football\s*[({]\s*["']?(team|league)|functionCall|tool_code|google_search\s*[({]/i;
+const SETTINGS_LEAK = /\b(roast(ing)? level|chaos level|spicy ?mode|roast ?mode|18\+ (is )?(on|off)|flirt (is )?off|system prompt|my instructions)\b|default_api|find_free_books|look_up\s*[({]|football\s*[({]\s*["']?(team|league)|functionCall|tool_code|google_search\s*[({]|gpa_calculator/i;
 
 /**
  * A book search the model wrote out as text instead of calling the tool, e.g.
@@ -353,7 +356,7 @@ export function parseOutput(raw) {
   // bracket scraps like "[][]" from half-written tags, nor tool calls the
   // model wrote out as text (the search itself is run separately).
   text = text
-    .replace(/```(?:tool_code|tool_call|python)?[^`]*?(?:find_free_books|look_up|football|default_api|google_search)[\s\S]*?```/gi, '')
+    .replace(/```(?:tool_code|tool_call|python)?[^`]*?(?:find_free_books|look_up|football|gpa_calculator|default_api|google_search)[\s\S]*?```/gi, '')
     .replace(/(?:declaration\s*:\s*)?(?:default_api\s*[:.]\s*)?(?:find_free_books|look_up|football)\s*[({][^})]*[})]/gi, '')
     .replace(/\[\[[^\]]*\]\]/g, '')
     .replace(/\[\s*\]/g, '');
@@ -545,7 +548,7 @@ export function reasonFor(status) {
  * linkable results]. `offset` continues the [[link:N]] numbering from
  * earlier rounds, so every number the model sees means one thing.
  */
-async function runTools(calls, offset0 = 0) {
+async function runTools(calls, offset0 = 0, situation = {}) {
   const parts = [];
   const books = [];
   for (const call of calls) {
@@ -568,6 +571,10 @@ async function runTools(calls, offset0 = 0) {
       };
     } else if (call.name === FOOTBALL_TOOL.name) {
       response = await footballTool(call.args ?? {});
+    } else if (call.name === GPA_TOOL.name) {
+      // Grades are personal: worked out and handed back, never logged or kept.
+      response = gpaTool(call.args ?? {});
+      logger.info('gpa calculated');
     } else if (call.name === BOOK_TOOL.name) {
       const query = String(call.args?.query ?? '').slice(0, 200);
       const found = query ? await findFreeBooks(query) : [];
@@ -683,7 +690,7 @@ export async function think({ chatJid, situation, images = [], search = false })
 
     // Echo the model's turn back unchanged (it may carry thought signatures),
     // then answer its calls.
-    const [responseParts, books] = await runTools(calls, bookResults.length);
+    const [responseParts, books] = await runTools(calls, bookResults.length, sit);
     bookResults.push(...books);
     extraContents.push(content, { role: 'user', parts: responseParts });
   }

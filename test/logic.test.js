@@ -1813,3 +1813,135 @@ test('voice: only the words go to the speech model, and over-long clips are refu
   assert.ok(!v.tooLongForWords(7.8, words));
   assert.ok(v.tooLongForWords(15.8, words), 'twice the time it needs: something extra was said');
 });
+
+// --- GPA (University of Ghana rules) -------------------------------------------
+
+test('gpa: UG grade points from letters and marks', async () => {
+  const { gradePoint, classFor } = await import('../src/gpa.js');
+  assert.equal(gradePoint('A'), 4);
+  assert.equal(gradePoint('b+'), 3.5);
+  assert.equal(gradePoint('C plus'), 2.5);
+  assert.equal(gradePoint('80'), 4);
+  assert.equal(gradePoint('79'), 3.5);
+  assert.equal(gradePoint('47'), 0.5); // E
+  assert.equal(gradePoint('44'), 0); // F
+  assert.equal(gradePoint('X'), 0);
+  assert.equal(gradePoint('Q'), null);
+  assert.equal(classFor(3.6), 'First Class');
+  assert.equal(classFor(3.59), 'Second Class Upper');
+  assert.equal(classFor(2.0), 'Second Class Lower');
+  assert.equal(classFor(1.5), 'Third Class');
+  assert.equal(classFor(1.0), 'Pass');
+  assert.equal(classFor(0.99), 'Fail');
+});
+
+test('gpa: semester gpa is credit-weighted', async () => {
+  const { semesterGpa, parseCourses, gpaCommand } = await import('../src/gpa.js');
+  const courses = parseCourses('A 3, B+ 3, C 2');
+  assert.deepEqual(courses, [{ grade: 'A', credits: 3 }, { grade: 'B+', credits: 3 }, { grade: 'C', credits: 2 }]);
+  assert.equal(semesterGpa(courses).gpa, (12 + 10.5 + 4) / 8);
+  assert.deepEqual(parseCourses('A3 B+2'), [{ grade: 'A', credits: 3 }, { grade: 'B+', credits: 2 }]);
+  assert.deepEqual(parseCourses('my cgpa is 3.2'), []); // not a grade list
+  assert.match(gpaCommand('A B C'), /gpa: 3\.00/);
+  assert.equal(gpaCommand('what do i need for first class'), null);
+});
+
+test('gpa: FGPA weights levels 1:1:2:2 and works out what is needed', async () => {
+  const { plan, gradeMix } = await import('../src/gpa.js');
+  // L100 4.0 and L200 2.0 with L300/L400 at 3.0: (4 + 2 + 2*3 + 2*3) / 6 = 3.0
+  const done = plan({ levelGpas: [{ level: 100, gpa: 4 }, { level: 200, gpa: 2 }, { level: 300, gpa: 3 }, { level: 400, gpa: 3 }] });
+  assert.equal(done.fgpaSoFar, 3);
+  assert.match(done.text, /Second Class Upper/);
+  // CGPA 3.2 after level 200, aiming for first class: (3.6*6 - 3.2*2) / 4 = 3.8
+  const p = plan({ cgpa: 3.2, through: { level: 200, semester: 0 }, target: 'first class' });
+  assert.equal(p.required, 3.8);
+  assert.match(p.text, /3\.80/);
+  // Out of reach: straight A's from here can't make it.
+  const hard = plan({ cgpa: 2.0, through: { level: 300, semester: 2 }, target: 'first class' });
+  assert.match(hard.text, /out of reach/);
+  // A mix of grades that averages at least what's needed.
+  const mix = gradeMix(3.8, 6);
+  const avg = mix.reduce((n, m) => n + m.count * { A: 4, 'B+': 3.5 }[m.letter], 0) / 6;
+  assert.ok(avg >= 3.8);
+});
+
+test('gpa: the calculator keeps nothing between calls', async () => {
+  const { gpaTool } = await import('../src/gpa.js');
+  const first = gpaTool({ cgpa: 3.4, done_level: 200 });
+  assert.equal(first.record, undefined);
+  assert.match(first.text, /weighted gpa so far.*3\.40/);
+  // A later call with only the target knows nothing about the earlier one.
+  const later = gpaTool({ target: 'second upper' });
+  assert.match(later.text, /no numbers yet/);
+  const cgpaOnly = gpaTool({ cgpa: 3.4 });
+  assert.match(cgpaOnly.text, /which level\/semester/);
+});
+
+test('!gpa: grade lists answered directly, questions go to the model', () => {
+  const msg = { key: { remoteJid: '123@g.us', participant: '233200000001@s.whatsapp.net' }, message: { conversation: '' } };
+  const direct = commands.handle({ msg, chatJid: '123@g.us', text: '!gpa A 3 B 3', isAdmin: false, senderIds: ['233200000001'] });
+  assert.match(direct, /gpa: 3\.50/);
+  const ask = commands.handle({ msg, chatJid: '123@g.us', text: '!gpa my cgpa is 3.1 after level 200, first class?', isAdmin: false, senderIds: ['233200000001'] });
+  assert.deepEqual(ask, { gpa: { ask: 'my cgpa is 3.1 after level 200, first class?' } });
+});
+
+// --- File library ----------------------------------------------------------------
+
+test('library: keeps files, finds them by course code and words', async () => {
+  const library = await import('../src/library.js');
+  const jid = 'lib-test@g.us';
+  const a = library.addFile({ chatJid: jid, buffer: Buffer.from('slides one'), fileName: 'Lecture 3 - Processes.pptx', mimetype: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', context: 'dcit 201 slides 👇', by: 'Kofi', byIds: ['111'] });
+  const b = library.addFile({ chatJid: jid, buffer: Buffer.from('pq'), fileName: 'UGRC110 past questions 2023.pdf', mimetype: 'application/pdf', by: 'Ama', byIds: ['222'] });
+  assert.ok(a && b);
+  // The same file again is stored once.
+  assert.equal(library.addFile({ chatJid: jid, buffer: Buffer.from('slides one'), fileName: 'copy.pptx', caption: 'operating systems' }), null);
+  assert.equal(library.fileCount(jid), 2);
+
+  assert.deepEqual(library.courseCodes('DCIT-201 and ugrc 110'), ['dcit201', 'ugrc110']);
+  assert.equal(library.search(jid, 'dcit201 slides')[0].id, a.id);
+  assert.equal(library.search(jid, 'ugrc 110 pq 2023')[0].id, b.id);
+  assert.equal(library.search(jid, 'operating systems')[0].id, a.id); // words from the repost
+  assert.deepEqual(library.search(jid, 'math 121 slides'), []); // another course
+  assert.deepEqual(library.search(jid, 'anyone get the slides'), []); // too vague
+
+  assert.ok(library.asksForFile('anyone get the dcit 201 slides?'));
+  assert.ok(library.asksForFile('abeg send ugrc 110 pq'));
+  assert.ok(!library.asksForFile('the dcit 201 slides were long today'));
+  assert.equal(library.confidentMatches(jid, 'anyone get the dcit 201 slides?')[0].id, a.id);
+
+  const got = library.getFile(jid, a.id);
+  assert.equal(got.buffer.toString(), 'slides one');
+  assert.equal(library.deleteFile(jid, a.id, ['222'], false), 'not_yours');
+  assert.equal(library.deleteFile(jid, a.id, ['111'], false), 'ok');
+  assert.equal(library.getFile(jid, a.id), null);
+});
+
+test('library: documents only, nothing executable', async () => {
+  const { libraryDocument } = await import('../src/library.js');
+  assert.ok(libraryDocument({ documentMessage: { fileName: 'notes.pdf', fileLength: 1000 } }));
+  assert.equal(libraryDocument({ documentMessage: { fileName: 'setup.exe', fileLength: 1000 } }), null);
+  assert.equal(libraryDocument({ documentMessage: { fileName: 'big.pdf', fileLength: 500 * 1024 * 1024 } }), null);
+  assert.equal(libraryDocument({ imageMessage: {} }), null);
+});
+
+test('gpa questions get the calculator tool even without search', () => {
+  const body = buildRequest({ chatJid: 'gpa@g.us', situation: { kind: 'direct', speaker: 'Ama', text: 'my cgpa is 3.1, can i get first class?', gpaAsk: true }, search: false });
+  assert.equal(body.tools[0].functionDeclarations[0].name, 'gpa_calculator');
+  const none = buildRequest({ chatJid: 'gpa@g.us', situation: { kind: 'direct', speaker: 'Ama', text: 'hi' }, search: false });
+  assert.equal(none.tools, undefined);
+});
+
+test('gpa: the model calls the calculator and nothing is saved', async () => {
+  const call = { status: 200, body: { candidates: [{ content: { role: 'model', parts: [{ functionCall: { name: 'gpa_calculator', args: { cgpa: 3.2, done_level: 200, target: 'first class' } } }] } }] } };
+  const answer = { status: 200, body: { candidates: [{ content: { parts: [{ text: 'you need 3.80 every sem from here' }] }, finishReason: 'STOP' }] } };
+  const situation = { kind: 'direct', speaker: 'Ama', text: 'my cgpa is 3.2 after level 200, can i get first class?', gpaAsk: true };
+  const { result, calls } = await withRoutedFetch([call, answer], () => new Response('nope', { status: 404 }), () =>
+    think({ chatJid: 'gpa-e2e@g.us', situation, search: false }),
+  );
+  assert.equal(result.ok, true);
+  const sent = calls[1].body.contents.at(-1).parts[0].functionResponse;
+  assert.equal(sent.name, 'gpa_calculator');
+  assert.match(sent.response.text, /First Class \(3\.60\): needs a gpa of at least 3\.80/);
+  // Grades never reach the saved state.
+  assert.doesNotMatch(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'), /cgpa|gpa"/i);
+});
