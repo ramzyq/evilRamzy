@@ -28,6 +28,8 @@ const {
 const MAX_BACKOFF_MS = 60_000;
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 const PAIRING_REFRESH_MS = 120_000;
+// Messages sent this long before (re)connecting still get answered.
+const STALE_GRACE_MS = 2 * 60_000;
 
 // The bot's recently sent messages, by id, so it can answer resend requests
 // from phones that couldn't decrypt them. Memory only; oldest dropped first.
@@ -162,9 +164,22 @@ export function createWhatsApp({ onMessage, onJoinedGroup }) {
     sock.ev.on('messages.upsert', async ({ type, messages }) => {
       // Our own sends arrive here too (as "append"): keep them for resend requests.
       for (const msg of messages ?? []) if (msg.key?.fromMe && msg.message) rememberSent(msg);
+      for (const msg of messages ?? []) {
+        if (msg.key?.fromMe) continue;
+        // One line per incoming message, so "it didn't reply" can be told apart
+        // from "it never got the message" (undecryptable, or replayed history).
+        logger.info(
+          { type, chatJid: msg.key?.remoteJid, readable: Boolean(msg.message), stub: msg.messageStubType || undefined },
+          'message received',
+        );
+      }
       if (type !== 'notify') return; // skip history sync so old messages never replay
       for (const msg of messages ?? []) {
         if (msg.key?.fromMe || !msg.message) continue;
+        // After the PC slept, WhatsApp delivers hours of missed messages as
+        // "notify". Answering them now would spam the group with stale replies.
+        const sentAt = Number(msg.messageTimestamp ?? 0) * 1000;
+        if (sentAt && sentAt < connectedAt - STALE_GRACE_MS) continue;
         try {
           await onMessage(msg);
         } catch (err) {
