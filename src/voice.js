@@ -76,9 +76,14 @@ export function voiceEnabled() {
 
 // --- speech --------------------------------------------------------------------
 
-/** Text for the speech model: how to say it, then exactly what to say. */
-export function speechPrompt(text) {
-  return `Read this aloud as a relaxed young Ghanaian university student talking to friends: natural Ghanaian accent, warm, casual, normal speed. Say exactly these words and nothing else:\n${text}`;
+/**
+ * Is a clip far longer than its words need? Then the model said more than
+ * it was given (or stalled), and the reply goes out as text instead.
+ * People speak about 2-3 words a second; allow plenty of slack.
+ */
+export function tooLongForWords(seconds, text) {
+  const words = String(text ?? '').split(/\s+/).filter(Boolean).length;
+  return seconds > words * 0.75 + 4;
 }
 
 /** Strip what shouldn't be read aloud: links, emoji, markdown, bubble splits. */
@@ -104,7 +109,9 @@ async function synthesize(text) {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-goog-api-key': config.gemini.apiKey },
         body: JSON.stringify({
-          contents: [{ parts: [{ text: speechPrompt(text) }] }],
+          // Only the words: style instructions in the same text sometimes get
+          // read out loud ("say in a relaxed ghanaian accent: ..."), so none.
+          contents: [{ parts: [{ text }] }],
           generationConfig: {
             responseModalities: ['AUDIO'],
             speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: config.voiceName } } },
@@ -170,6 +177,11 @@ export async function textToVoice(text) {
   const started = Date.now();
   const audio = await synthesize(words);
   if (audio.error) return audio;
+  const spokenSeconds = audio.pcm.length / 2 / audio.rate;
+  if (tooLongForWords(spokenSeconds, words)) {
+    logger.warn({ seconds: Math.round(spokenSeconds), words: words.split(/\s+/).length }, 'voice clip longer than its words, sending text instead');
+    return { error: 'tts' };
+  }
   try {
     const buffer = await toOpus(audio.pcm, audio.rate);
     const seconds = Math.max(1, Math.round(audio.pcm.length / 2 / audio.rate));

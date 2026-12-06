@@ -1798,3 +1798,11 @@ test('football: leagues, tables, and the model gets the tool for football questi
   assert.ok(!FOOTBALL_ASK.test('what is a linked list'));
   assert.match(situationBrief({ kind: 'direct', speaker: 'Kofi', text: 'did man u win', lookUp: true }), /call the football tool first/);
 });
+
+test('voice: only the words go to the speech model, and over-long clips are refused', async () => {
+  const v = await import('../src/voice.js');
+  assert.equal(v.speechPrompt, undefined, 'no style prompt that could be read aloud');
+  const words = 'accra is the capital of ghana. you can ask me anything else, chale.'; // 12 words
+  assert.ok(!v.tooLongForWords(7.8, words));
+  assert.ok(v.tooLongForWords(15.8, words), 'twice the time it needs: something extra was said');
+});
