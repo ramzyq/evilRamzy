@@ -281,6 +281,7 @@ export function situationBrief({
   kind, speaker, text, quoted, roastTarget, roastContext,
   spicy = true, flirt = true, visual = null, webSearch = false, bookSearch = false, lookUp = false, roastLevel = 2,
   today = '', headlines = '', page = '', pageError = '',
+  voice = null, songHunt = false, live = '',
 }) {
   const lines = [];
   if (today) lines.push(`(right now it's ${today}, Ghana time.)`);
@@ -359,8 +360,22 @@ ${page}
     lines.push(`(there's a link in this conversation but you couldn't open it: ${pageError}. say so briefly and answer what you can.)`);
   }
 
+  if (live) lines.push(`LIVE DATA (fetched just now: use these exact numbers, don't guess others):\n${live}`);
+
+  if (songHunt) {
+    lines.push(
+      `${speaker} wants to know what song this is. identify it from the attached audio (singing, humming or a recording) and/or their description. call look_up ("<title> <artist> song") to confirm before you answer. give the title and the artist; if you're not sure, give your best 1-3 guesses and say you're not sure. never invent a song or an artist. if they asked for a link to listen, it must come from look_up results (spotify, audiomack, youtube, boomplay, apple music); no link unless they asked.`,
+    );
+  }
+
   const what = visual === 'sticker' ? 'a sticker' : 'an image';
-  if (visual) {
+  if (voice === 'own') {
+    lines.push(
+      '',
+      `LATEST MESSAGE from ${speaker}: [sent a VOICE NOTE, attached]${text ? ` "${text}"` : ''}`,
+      `(listen to the voice note and reply to what they said, in the language they spoke (english in -> proper english out). if they asked for something in it, do exactly that. don't say you "can't listen": you can. but you can't set reminders, make images or stickers from a voice note: if they asked for one of those, say so and tell them to type it (e.g. \"evilramzy remind me to ... friday 6pm\"). never promise to do something later.)`,
+    );
+  } else if (visual) {
     lines.push('', `LATEST MESSAGE from ${speaker}: [sent ${what}, attached]${text ? ` with caption: "${text}"` : ''}`);
   } else {
     lines.push('', `LATEST MESSAGE from ${speaker}: "${text}"`);
@@ -369,6 +384,9 @@ ${page}
   if (quoted?.text) {
     const extra = quoted.visual ? ` (that ${quoted.visual} is attached too)` : '';
     lines.push(`(${speaker} was replying to ${quoted.author}: "${quoted.text}"${extra})`);
+  }
+  if (voice === 'quoted') {
+    lines.push(`(the voice note ${speaker} replied to is attached: listen to it, it's what they're asking about.)`);
   }
   if (text && isEnglish(text)) {
     lines.push(`>>> ${speaker} wrote in english: reply in proper standard english, in lowercase (capitals only where needed, like acronyms), correct words and grammar. no chale, ei, abeg, pidgin, twi or slang like bro/lol/fr, however the chat above talks.`);

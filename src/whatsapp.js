@@ -13,7 +13,7 @@ import * as baileys from '@whiskeysockets/baileys';
 import { config } from './config.js';
 import { baileysLogger, logger } from './logger.js';
 import { typingMs } from './pacing.js';
-import { jidDigits, quotedInfoOf, sleep, unwrapMessage, visualOf } from './util.js';
+import { audioOf, jidDigits, quotedInfoOf, sleep, unwrapMessage, visualOf } from './util.js';
 
 const makeWASocket = baileys.default ?? baileys.makeWASocket;
 const {
@@ -27,6 +27,8 @@ const {
 
 const MAX_BACKOFF_MS = 60_000;
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
+const MAX_AUDIO_BYTES = 12 * 1024 * 1024; // ~10 minutes of voice note
+export const MAX_AUDIO_SECONDS = 10 * 60;
 const PAIRING_REFRESH_MS = 120_000;
 // Messages sent this long before (re)connecting still get answered.
 const STALE_GRACE_MS = 2 * 60_000;
@@ -340,6 +342,51 @@ export function createWhatsApp({ onMessage, onJoinedGroup }) {
   }
 
   /** Images on this message and/or the message it replies to. */
+  /** The message this one replies to, as something downloadMediaMessage accepts. */
+  function quotedTarget(msg, quoted) {
+    return { key: { remoteJid: msg.key?.remoteJid, id: quoted.stanzaId, participant: quoted.participant }, message: quoted.unwrapped };
+  }
+
+  async function downloadBuffer(target, max) {
+    try {
+      const buf = await downloadMediaMessage(target, 'buffer', {}, {
+        logger: baileysLogger,
+        reuploadRequest: sock?.updateMediaMessage,
+      });
+      if (!Buffer.isBuffer(buf) || !buf.length || buf.length > max) return null;
+      return buf;
+    } catch (err) {
+      logger.warn({ err: err.message }, 'media download failed');
+      return null;
+    }
+  }
+
+  /**
+   * The voice note on this message, else on the one it replies to:
+   * { mimeType, base64, seconds } | { error: 'too_long' } | null.
+   */
+  async function extractAudio(msg) {
+    const own = unwrapMessage(msg.message);
+    const quoted = quotedInfoOf(msg);
+    const ownAudio = audioOf(own);
+    const quotedAudio = quoted?.hasAudio ? audioOf(quoted.unwrapped) : null;
+    const audio = ownAudio || quotedAudio;
+    if (!audio) return null;
+    if (audio.seconds > MAX_AUDIO_SECONDS) return { error: 'too_long' };
+    const target = ownAudio ? { ...msg, message: own } : quotedTarget(msg, quoted);
+    const buf = await downloadBuffer(target, MAX_AUDIO_BYTES);
+    return buf ? { mimeType: audio.mimeType, base64: buf.toString('base64'), seconds: audio.seconds } : null;
+  }
+
+  /** Raw bytes of the picture on this message, else the one it replies to (for stickers). */
+  async function imageBuffer(msg) {
+    const own = unwrapMessage(msg.message);
+    const quoted = quotedInfoOf(msg);
+    if (own.imageMessage) return downloadBuffer({ ...msg, message: own }, MAX_IMAGE_BYTES * 2);
+    if (quoted?.unwrapped?.imageMessage) return downloadBuffer(quotedTarget(msg, quoted), MAX_IMAGE_BYTES * 2);
+    return null;
+  }
+
   async function extractImages(msg) {
     const out = [];
     const quoted = quotedInfoOf(msg);
@@ -363,7 +410,7 @@ export function createWhatsApp({ onMessage, onJoinedGroup }) {
   }
 
   return {
-    connect, reply, react, markRead, startTyping, sendDocument, sendImage, downloadDocument, sendSticker, downloadSticker, extractImages, botNumbers,
+    connect, reply, react, markRead, startTyping, sendDocument, sendImage, downloadDocument, sendSticker, downloadSticker, extractImages, extractAudio, imageBuffer, botNumbers,
     isConnected: () => connected,
   };
 }

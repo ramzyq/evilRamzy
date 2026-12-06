@@ -104,6 +104,17 @@ export function visualOf(m) {
   return null;
 }
 
+/** The voice note / audio in an already-unwrapped message, or null. */
+export function audioOf(m) {
+  const a = m?.audioMessage;
+  if (!a) return null;
+  return { node: a, mimeType: String(a.mimetype || 'audio/ogg').split(';')[0], seconds: Number(a.seconds) || 0, voiceNote: Boolean(a.ptt) };
+}
+
+export function hasAudio(msg) {
+  return Boolean(audioOf(unwrapMessage(msg?.message ?? msg)));
+}
+
 export function hasImage(msg) {
   return Boolean(visualOf(unwrapMessage(msg?.message ?? msg)));
 }
@@ -121,6 +132,7 @@ export function quotedInfoOf(msg) {
   return {
     text: messageText({ message: unwrapped }),
     hasImage: Boolean(visualOf(unwrapped)),
+    hasAudio: Boolean(audioOf(unwrapped)),
     visualKind: visualOf(unwrapped)?.kind ?? null,
     participant: ctx.participant || '',
     stanzaId: ctx.stanzaId || '',

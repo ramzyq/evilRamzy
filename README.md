@@ -110,6 +110,22 @@ The bot builds its own sticker stash:
 - `!status` shows how many are saved and ready.
 - **Label them yourself:** while the bot runs, open http://localhost:3939 on the same computer. You'll see every sticker with its number and label. Edit a label and Save (or Ctrl+Enter), or Delete ones you don't want. Changes apply instantly. Hand-written labels are marked "yours" and the bot treats those stickers as favourites. The page only answers on this computer (`ADMIN_PORT`, 0 = off).
 
+## Voice notes
+Send the bot a voice note (in a DM, or as a reply to one of its messages) and it listens and answers, in the language you spoke. Tag it while replying to someone else's voice note to ask about that one. `!transcribe` (or `!tr`) on a voice note writes it out word for word, with an English translation for Twi/Pidgin/Ga/Ewe and a short summary for long ones (lecture recordings up to 10 minutes). Voice notes nobody sent to the bot are never downloaded or sent to Google.
+
+## Quiz battles
+`!quiz [number] [topic]` (e.g. `!quiz 10 networking`, or `!quiz` for a general mix): multiple-choice questions one at a time, 45 seconds each. Reply with the letter; first right answer gets the point, one try per person per question. `!leaderboard` (`!lb`) shows the week's points (it starts fresh every Monday). `!stopquiz` ends it (whoever started it, or an admin).
+
+## Reminders
+"evilramzy remind me to submit the assignment friday 6pm", or `!remind call mum in 2 hours`. The bot tags you in the same chat when it's time. `!reminders` lists yours, `!reminders cancel 2` (or `cancel all`) removes them. Up to 10 per person; they survive restarts (one that came due while the bot was off is sent late, up to 12 hours).
+
+## Stickers from pictures
+Reply to a picture with `!sticker` or "make this a sticker" and it comes back as a WhatsApp sticker. With image-making on, `!sticker <idea>` draws one first.
+
+## Live info and songs
+`!cedi` gives today's rates (USD, EUR, GBP, NGN, CFA, CNY); `!cedi 50 usd` or `!cedi 1000 ghs eur` converts. `!score` gives the Black Stars' last result and next match; `!score kotoko` any club. Ask in chat ("how much is the dollar today?", "did the black stars win?") and it uses the same live numbers. Rates: open.er-api.com (daily); football: TheSportsDB's free key. Dumsor and fuel prices come from look-ups.
+`!song <lyrics or description>` finds a song, and so does "evilramzy what song is this?" (also on a voice note of someone singing or humming it). It looks the song up to confirm and says when it isn't sure. No downloads: links only if you ask, and only checked, official ones.
+
 ## Roast levels (per chat, `!roastmode`)
 
 | Level | Name | Behaviour |

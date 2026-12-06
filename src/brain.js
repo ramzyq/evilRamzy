@@ -850,6 +850,34 @@ export async function explain({ chatJid, topic = '', quotedText = '', images = [
 }
 
 /**
+ * !transcribe: what a voice note says, word for word, plus a short summary
+ * when it's long. `audio` is { mimeType, base64 }. Same result shape as explain().
+ */
+export async function transcribe({ chatJid, audio }) {
+  if (!config.gemini.apiKey) return { ok: false, reason: 'no_key' };
+  if (store.capReached()) return { ok: false, reason: 'cap' };
+  const ask = `transcribe this voice note for a whatsapp group.
+- write exactly what is said, in the language it's said in (english, twi, pidgin, ga, ewe...). keep it readable: fix "um"s and false starts, never change the meaning.
+- if it's not english, add an english translation after it, starting with "*in english:*".
+- if it's longer than about a minute, add "*summary:*" with 2-4 short bullet points at the end.
+- if parts are unclear write [unclear]. if there's no speech (music, silence) say what you hear in one line.
+plain text, whatsapp formatting (*bold*), no preamble.`;
+  const { data, error } = await callWithFallback((model) => ({
+    contents: [{ role: 'user', parts: [{ text: ask }, { inlineData: { mimeType: audio.mimeType || 'audio/ogg', data: audio.base64 } }] }],
+    generationConfig: { ...generationConfigFor(model), temperature: 0.1, maxOutputTokens: EXPLAIN_MAX_TOKENS },
+    safetySettings: safetySettings(false),
+  }), { timeoutMs: 120_000, hedgeMs: 240_000, slowIsFine: true });
+  if (!data) return { ok: false, reason: reasonFor(error?.status) };
+  store.recordTokens(data.usageMetadata?.totalTokenCount ?? 0);
+  const candidate = data.candidates?.[0];
+  if (data.promptFeedback?.blockReason || candidate?.finishReason === 'SAFETY') return { ok: false, reason: 'blocked' };
+  const raw = (candidate?.content?.parts ?? []).map((p) => p.text ?? '').join('').trim();
+  if (!raw) return { ok: false, reason: 'empty' };
+  logger.info({ chatJid, chars: raw.length }, 'transcribed a voice note');
+  return { ok: true, messages: splitForWhatsApp(toWhatsAppFormat(raw)) };
+}
+
+/**
  * !read: a rundown of a web page (or the answer to a question about it).
  * `page` is web.pageForPrompt() text. Same result shape as explain().
  */

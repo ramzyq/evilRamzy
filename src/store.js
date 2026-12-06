@@ -17,7 +17,19 @@ const DEFAULTS = {
   introduced: [], // group JIDs the bot has already introduced itself in
   noLearn: [], // identifier digits whose messages are never used to learn a group's style
   usage: { month: monthKey(), tokens: 0, requests: 0 },
+  quiz: {}, // group jid -> { week, scores: { personKey: { name, points } } }
+  reminders: [], // { id, chatJid, userJid, name, what, at }
 };
+
+/** "2026-W49": quiz leaderboards start fresh every week (Monday, Ghana time = UTC). */
+export function weekKey(date = new Date()) {
+  const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  const day = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - day);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const week = Math.ceil(((d - yearStart) / 86400000 + 1) / 7);
+  return `${d.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
+}
 
 function load() {
   try {
@@ -97,6 +109,45 @@ export const store = {
     u.requests += 1;
     save();
   },
+
+  // --- quiz -----------------------------------------------------------------
+  /** This week's board for a group, rolled over on a new week. */
+  quizBoard(jid, now = new Date()) {
+    const week = weekKey(now);
+    if (state.quiz?.[jid]?.week !== week) {
+      state.quiz = { ...(state.quiz ?? {}), [jid]: { week, scores: {} } };
+    }
+    return state.quiz[jid];
+  },
+
+  addQuizPoint(jid, personKey, name, now = new Date()) {
+    const board = this.quizBoard(jid, now);
+    const entry = board.scores[personKey] ?? { name, points: 0 };
+    entry.name = name || entry.name;
+    entry.points += 1;
+    board.scores[personKey] = entry;
+    save();
+    return entry.points;
+  },
+
+  /** [{ name, points }] best first. */
+  leaderboard(jid, now = new Date()) {
+    return Object.values(this.quizBoard(jid, now).scores).sort((a, b) => b.points - a.points);
+  },
+
+  // --- reminders -------------------------------------------------------------
+  addReminder(r) {
+    state.reminders = [...(state.reminders ?? []), r];
+    save();
+  },
+  remindersFor: (userJid) => (state.reminders ?? []).filter((r) => r.userJid === userJid).sort((a, b) => a.at - b.at),
+  removeReminder(id) {
+    const before = (state.reminders ?? []).length;
+    state.reminders = (state.reminders ?? []).filter((r) => r.id !== id);
+    if (state.reminders.length !== before) save();
+    return state.reminders.length !== before;
+  },
+  dueReminders: (now = Date.now()) => (state.reminders ?? []).filter((r) => r.at <= now),
 
   capReached() {
     return config.monthlyTokenCap > 0 && this.usage().tokens >= config.monthlyTokenCap;

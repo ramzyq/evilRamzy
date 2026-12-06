@@ -7,7 +7,7 @@
 import { config, configProblems, redacted } from './config.js';
 import { logger } from './logger.js';
 import { createWhatsApp } from './whatsapp.js';
-import { askJson, describeSticker, explain, nameFor, pickSticker, readPage, recentLinesBy, remember, think } from './brain.js';
+import { askJson, describeSticker, explain, nameFor, pickSticker, readPage, recentLinesBy, remember, think, transcribe } from './brain.js';
 import { due, dueGroups, observe, review } from './learning.js';
 import * as commands from './commands.js';
 import { fetchPdf, looksLikePdf } from './files.js';
@@ -23,6 +23,10 @@ import { acquireLock, releaseLock } from './lock.js';
 import { newsText, startNews } from './news.js';
 import { generateImage, imageGenEnabled, prepareImage, returnImageSlot, takeImageSlot, wantsImage } from './images.js';
 import { pageForPrompt, readSite, readTarget } from './web.js';
+import { cediText, liveForPrompt, scoreText } from './live.js';
+import { createQuiz, parseQuizArgs, QUIZ_SCHEMA, quizPrompt, validQuestions } from './quiz.js';
+import { remindersCommand, setReminder, startReminders, wantsReminder } from './reminders.js';
+import { toSticker, wantsSticker } from './stickermaker.js';
 import { bubbleGapMs, noticeMs } from './pacing.js';
 import { enforceRetention, flush as flushMemory } from './memory.js';
 import { introMessage, wantsCourseSlides, wantsLink } from './persona.js';
@@ -32,6 +36,7 @@ import { store } from './store.js';
 import {
   callsBotByName,
   contextInfoOf,
+  hasAudio,
   hasImage,
   isGroupJid,
   jidDigits,
@@ -157,13 +162,13 @@ async function deliver({ chatJid, msg, result, kind, mention }) {
   }
 }
 
-async function speak({ chatJid, msg, situation, withImages = false, search = false, mention }) {
+async function speak({ chatJid, msg, situation, withImages = false, search = false, mention, media = [] }) {
   // Read it, then take a moment before typing, like a person picking up the phone.
   void whatsapp.markRead(msg);
   // Someone asked: they see "typing..." while the model thinks. Uninvited
   // turns may end in silence, so no typing indicator for those.
   if (ASKED_KINDS.includes(situation.kind)) whatsapp.startTyping(chatJid);
-  const images = withImages ? await whatsapp.extractImages(msg) : [];
+  const images = [...(withImages ? await whatsapp.extractImages(msg) : []), ...media];
   const thinking = think({ chatJid, situation, images, search });
   await sleep(noticeMs(isGroupJid(chatJid)));
   const result = await thinking;
@@ -188,6 +193,7 @@ async function onMessage(msg) {
   const text = messageText(msg);
   const quoted = quotedInfoOf(msg);
   const imageAttached = hasImage(msg) || Boolean(quoted?.hasImage);
+  const ownAudio = hasAudio(msg);
 
   const ids = senderIdentifiers(msg);
   const inGroup = isGroupJid(chatJid);
@@ -225,11 +231,21 @@ async function onMessage(msg) {
       return;
     }
   }
-  if (!text && !imageAttached) return;
+  if (!text && !imageAttached && !ownAudio) return;
 
   const visual = visualKind(msg); // 'image' | 'sticker' | null
-  const asLine = visual ? `[sent ${visual === 'sticker' ? 'a sticker' : 'an image'}]${text ? ` ${text}` : ''}` : text;
+  const asLine = visual
+    ? `[sent ${visual === 'sticker' ? 'a sticker' : 'an image'}]${text ? ` ${text}` : ''}`
+    : ownAudio ? `[sent a voice note]${text ? ` ${text}` : ''}` : text;
   remember(chatJid, speaker, asLine, ids);
+
+  // --- A quiz is running: is this an answer? ----------------------------------
+  const quiz = inGroup && !nemesis && text ? quizzes.get(chatJid) : null;
+  if (quiz && !quiz.over && !store.isMuted(ids)) {
+    const outcome = await quiz.answer({ text, personKey: ids[0] ?? speaker, name: speaker, msg });
+    if (outcome === 'wrong') await whatsapp.react(msg, '❌');
+    if (outcome) return;
+  }
 
   // Learn how this group texts (not commands, the rival bot, muted or opted-out people).
   if (inGroup && text && !nemesis && !text.startsWith(config.commandPrefix) && store.groupEnabled(chatJid)
@@ -240,7 +256,7 @@ async function onMessage(msg) {
 
   const quotedCtx = quoted
     ? {
-        text: quoted.text || (quoted.hasImage ? `[${quoted.visualKind}]` : ''),
+        text: quoted.text || (quoted.hasImage ? `[${quoted.visualKind}]` : quoted.hasAudio ? '[voice note]' : ''),
         author: authorName(chatJid, quoted.participant),
         visual: quoted.visualKind,
       }
@@ -279,6 +295,45 @@ async function onMessage(msg) {
       if (g === 'ok') await handleImage({ msg, chatJid, request: result.image.prompt });
     }
     if (result.news) await handleNews({ msg, chatJid, arg: result.news.arg });
+    if (result.cedi || result.score) {
+      void whatsapp.markRead(msg);
+      whatsapp.startTyping(chatJid);
+      const line = result.cedi ? await cediText(result.cedi.args) : await scoreText(result.score.args);
+      await whatsapp.reply(chatJid, line, { quoted: msg, typing: false });
+    }
+    if (result.leaderboard) await whatsapp.reply(chatJid, leaderboardText(chatJid), { quoted: msg, typing: false });
+    if (result.stopQuiz) {
+      const running = quizzes.get(chatJid);
+      if (!running) await whatsapp.reply(chatJid, 'no quiz running', { quoted: msg, typing: false });
+      else if (!isAdmin && running.starter !== (ids[0] ?? speaker)) await whatsapp.reply(chatJid, 'only whoever started it (or an admin) can stop it', { quoted: msg, typing: false });
+      else await running.stop();
+    }
+    if (result.reminders) await whatsapp.reply(chatJid, remindersCommand(senderJid(msg), result.reminders.args), { quoted: msg, typing: false });
+    if (result.quiz || result.remind || result.sticker || result.song || result.transcribe) {
+      const g = gate(ids, speaker, isAdmin);
+      if (g === 'warn') await whatsapp.reply(chatJid, pick(RATE_LIMIT_LINES), { quoted: msg });
+      if (g !== 'ok') return;
+      if (result.quiz) await handleQuiz({ msg, chatJid, args: result.quiz.args, starter: ids[0] ?? speaker });
+      if (result.remind) await handleRemind({ msg, chatJid, request: result.remind.request, speaker });
+      if (result.sticker) await handleSticker({ msg, chatJid, prompt: result.sticker.prompt });
+      if (result.transcribe) await handleTranscribe({ msg, chatJid });
+      if (result.song) {
+        const media = await voiceMedia(msg, chatJid);
+        if (media === null) return;
+        const description = result.song.description;
+        if (!description && !media.length) {
+          await whatsapp.reply(chatJid, `tell me some lyrics or describe it (${config.commandPrefix}song the one that goes "..."), or reply a voice note of someone singing it with ${config.commandPrefix}song`, { quoted: msg, typing: false });
+          return;
+        }
+        await speak({
+          chatJid,
+          msg,
+          situation: { ...base, kind: inGroup ? 'direct' : 'dm', text: description || 'what song is this?', songHunt: true, voice: media.length ? (ownAudio ? 'own' : 'quoted') : null },
+          search: true,
+          media,
+        });
+      }
+    }
     if (result.roast) await handleRoast({ msg, chatJid, ids, isAdmin, speaker, text, targetJid: result.roast.targetJid });
     if (result.find) {
       const g = gate(ids, speaker, isAdmin);
@@ -315,6 +370,16 @@ async function onMessage(msg) {
     const g = gate(ids, speaker, isAdmin);
     if (g === 'warn') await whatsapp.reply(chatJid, pick(RATE_LIMIT_LINES), { quoted: msg });
     if (g !== 'ok') return;
+    // "remind me to ... friday 6pm": set it.
+    if (wantsReminder(text)) {
+      await handleRemind({ msg, chatJid, request: text, speaker });
+      return;
+    }
+    // "make this a sticker" on / replying to a picture.
+    if (wantsSticker(text) && imageAttached) {
+      await handleSticker({ msg, chatJid, prompt: '' });
+      return;
+    }
     // "draw me ..." / "make an image of ...": make the picture.
     if (imageGenEnabled() && wantsImage(text)) {
       await handleImage({ msg, chatJid, request: text });
@@ -327,11 +392,18 @@ async function onMessage(msg) {
       whatsapp.startTyping(chatJid);
       linked = await linkedPage(link);
     }
+    // A voice note (sent to the bot, or replied to while tagging it) gets listened to.
+    const media = ownAudio || quoted?.hasAudio ? await voiceMedia(msg, chatJid) : [];
+    if (media === null) return;
+    const voice = media.length ? (ownAudio ? 'own' : 'quoted') : null;
+    const songHunt = SONG_ASK.test(text);
+    const live = text ? await liveForPrompt(text) : '';
     await speak({
       chatJid,
       msg,
-      situation: { ...base, ...linked, kind: inGroup ? 'direct' : 'dm' },
+      situation: { ...base, ...linked, kind: inGroup ? 'direct' : 'dm', voice, songHunt, live },
       withImages: imageAttached,
+      media,
       // The model only searches when the message calls for it. Course slides
       // go to Steeze Smartbot, so no search tool for those.
       search: !wantsCourseSlides(text),
@@ -347,6 +419,8 @@ async function onMessage(msg) {
     await speak({ chatJid, msg, situation: { ...base, kind: 'assist' }, search: !wantsCourseSlides(text) });
     return;
   }
+
+  if (!text && !visual) return; // a voice note not meant for the bot
 
   // --- Lurking: maybe butt in uninvited ------------------------------------
   // A picture posted to the group (meme, fit, screenshot) gets a better shot.
@@ -651,6 +725,145 @@ async function handleImage({ msg, chatJid, request }) {
   remember(chatJid, 'You', `[sent an image: ${prepared.prompt.slice(0, 120)}]`, whatsapp.botNumbers());
 }
 
+// --- Voice notes --------------------------------------------------------------------
+
+const SONG_ASK = /\b(what('?s| is)|which|name of|find)\b.{0,20}\bsong\b|\bsong\b.{0,15}\b(name|title|called)\b|\bwhat song\b/i;
+
+/**
+ * The voice note on this message (or the one it replies to), ready for the
+ * model: [] when there's none, null when there was one but it couldn't be
+ * used (the person has been told why).
+ */
+async function voiceMedia(msg, chatJid) {
+  const audio = await whatsapp.extractAudio(msg);
+  if (!audio) return hasAudio(msg) || quotedInfoOf(msg)?.hasAudio ? (await couldntHear(msg, chatJid), null) : [];
+  if (audio.error === 'too_long') {
+    await whatsapp.reply(chatJid, "that voice note is too long for me, keep it under 10 minutes", { quoted: msg });
+    return null;
+  }
+  return [{ mimeType: audio.mimeType, base64: audio.base64 }];
+}
+
+async function couldntHear(msg, chatJid) {
+  await whatsapp.reply(chatJid, "couldn't download that voice note, send it again", { quoted: msg });
+}
+
+/** !transcribe: write out a voice note. */
+async function handleTranscribe({ msg, chatJid }) {
+  void whatsapp.markRead(msg);
+  const audio = await whatsapp.extractAudio(msg);
+  if (!audio) {
+    await whatsapp.reply(chatJid, `reply a voice note with ${config.commandPrefix}transcribe and i'll write it out`, { quoted: msg, typing: false });
+    return;
+  }
+  if (audio.error === 'too_long') {
+    await whatsapp.reply(chatJid, 'too long for me, keep it under 10 minutes', { quoted: msg });
+    return;
+  }
+  whatsapp.startTyping(chatJid);
+  const result = await transcribe({ chatJid, audio });
+  if (!result.ok) {
+    await whatsapp.reply(chatJid, FAILURE_LINES[result.reason] ?? "couldn't make out that voice note, try again", { quoted: msg });
+    return;
+  }
+  for (const [i, part] of result.messages.entries()) {
+    await whatsapp.reply(chatJid, part, { quoted: i === 0 ? msg : undefined, typing: false });
+  }
+  remember(chatJid, 'You', `[transcribed a voice note: ${result.messages[0].slice(0, 150)}]`, whatsapp.botNumbers());
+}
+
+// --- Stickers ------------------------------------------------------------------------
+
+/** "!sticker" / "make this a sticker": the picture becomes a sticker; or draw one. */
+async function handleSticker({ msg, chatJid, prompt }) {
+  void whatsapp.markRead(msg);
+  let source = await whatsapp.imageBuffer(msg);
+  if (!source && prompt && imageGenEnabled()) {
+    if (!takeImageSlot()) {
+      await whatsapp.reply(chatJid, IMAGE_ERRORS.quota, { quoted: msg });
+      return;
+    }
+    whatsapp.startTyping(chatJid);
+    const prepared = await prepareImage(`a sticker (simple, bold, clear outline, plain background): ${prompt}`, askJson);
+    if (!prepared.prompt) {
+      returnImageSlot();
+      await whatsapp.reply(chatJid, prepared.refusal || IMAGE_ERRORS[prepared.error] || IMAGE_ERRORS.api, { quoted: msg });
+      return;
+    }
+    const image = await generateImage(prepared.prompt);
+    if (image.error) {
+      if (image.error !== 'quota') returnImageSlot();
+      await whatsapp.reply(chatJid, IMAGE_ERRORS[image.error] ?? IMAGE_ERRORS.api, { quoted: msg });
+      return;
+    }
+    source = image.buffer;
+  }
+  if (!source) {
+    const how = imageGenEnabled() ? ` or ${config.commandPrefix}sticker <idea> and i'll draw one` : '';
+    await whatsapp.reply(chatJid, `reply a picture with ${config.commandPrefix}sticker (or send one with it as the caption)${how}`, { quoted: msg, typing: false });
+    return;
+  }
+  try {
+    const sticker = await toSticker(source);
+    await whatsapp.sendSticker(chatJid, sticker);
+    remember(chatJid, 'You', '[made a sticker]', whatsapp.botNumbers());
+  } catch (err) {
+    logger.warn({ err: err.message }, 'sticker making failed');
+    await whatsapp.reply(chatJid, "couldn't turn that one into a sticker, try another picture", { quoted: msg });
+  }
+}
+
+// --- Reminders -----------------------------------------------------------------------
+
+function senderJid(msg) {
+  return msg.key?.participant || msg.key?.remoteJid || '';
+}
+
+async function handleRemind({ msg, chatJid, request, speaker }) {
+  void whatsapp.markRead(msg);
+  whatsapp.startTyping(chatJid);
+  const line = await setReminder({ request, chatJid, userJid: senderJid(msg), name: speaker, ask: askJson });
+  await whatsapp.reply(chatJid, line, { quoted: msg, typing: false });
+  remember(chatJid, 'You', line, whatsapp.botNumbers());
+}
+
+// --- Quizzes ---------------------------------------------------------------------------
+
+const quizzes = new Map(); // group jid -> running quiz
+
+async function handleQuiz({ msg, chatJid, args, starter }) {
+  if (quizzes.get(chatJid) && !quizzes.get(chatJid).over) {
+    await whatsapp.reply(chatJid, `a quiz is already running. ${config.commandPrefix}stopquiz to end it`, { quoted: msg, typing: false });
+    return;
+  }
+  const { count, topic } = parseQuizArgs(args);
+  void whatsapp.markRead(msg);
+  whatsapp.startTyping(chatJid);
+  const questions = validQuestions(await askJson(quizPrompt(topic, count), QUIZ_SCHEMA, { maxOutputTokens: 4000 })).slice(0, count);
+  if (!questions.length) {
+    await whatsapp.reply(chatJid, "couldn't set the questions right now, try again in a bit", { quoted: msg });
+    return;
+  }
+  const quiz = createQuiz({
+    questions,
+    topic,
+    send: (text, opts = {}) => whatsapp.reply(chatJid, text, { quoted: opts.quoted, typing: false }),
+    award: (key, name) => store.addQuizPoint(chatJid, key, name),
+    onEnd: () => quizzes.delete(chatJid),
+  });
+  quiz.starter = starter;
+  quizzes.set(chatJid, quiz);
+  await whatsapp.reply(chatJid, `quiz time 🧠 ${questions.length} question${questions.length > 1 ? 's' : ''}${topic ? ` on *${topic}*` : ''}, 45 seconds each. reply with the letter, first right answer gets the point. one try per question`, { quoted: msg, typing: false });
+  await sleep(2500);
+  await quiz.start();
+}
+
+function leaderboardText(chatJid) {
+  const board = store.leaderboard(chatJid).slice(0, 10);
+  if (!board.length) return `no quiz points this week yet. ${config.commandPrefix}quiz to start one`;
+  return ['*quiz leaderboard this week* 🏆', ...board.map((e, i) => `${['🥇', '🥈', '🥉'][i] ?? `${i + 1}.`} ${e.name}: ${e.points}`)].join('\n');
+}
+
 // --- News -----------------------------------------------------------------------
 
 async function handleNews({ msg, chatJid, arg }) {
@@ -717,6 +930,7 @@ async function main() {
   startDescriber(describeSticker);
   startAdminServer();
   startNews();
+  startReminders(async (jid, text, mentions) => Boolean(await whatsapp.reply(jid, text, { mentions, typing: false })));
   // Quiet groups still get a daily style review once enough messages came in.
   setInterval(() => {
     for (const jid of dueGroups()) if (store.groupLearns(jid)) void reviewGroup(jid);

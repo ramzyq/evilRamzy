@@ -15,7 +15,8 @@ import { store } from './store.js';
 import { hasImage, isGroupJid, jidDigits, mentionedJids, quotedInfoOf, unwrapMessage } from './util.js';
 
 const PUBLIC = new Set([
-  'help', 'explain', 'generate', 'gen', 'make', 'style', 'learn', 'roast', 'find', 'book', 'read', 'news', 'image', 'draw', 'imagine', 'spicy', 'flirt', 'optout', 'optin', 'remember', 'lore', 'id', 'whois',
+  'help', 'explain', 'generate', 'gen', 'make', 'style', 'learn', 'roast', 'find', 'book', 'read', 'news', 'image', 'draw', 'imagine',
+  'quiz', 'leaderboard', 'lb', 'stopquiz', 'remind', 'reminders', 'sticker', 'cedi', 'rate', 'convert', 'score', 'song', 'transcribe', 'tr', 'spicy', 'flirt', 'optout', 'optin', 'remember', 'lore', 'id', 'whois',
 ]);
 
 /** Commands only admins can run (everyone else is told so). */
@@ -54,6 +55,12 @@ function helpText(isAdmin) {
     `${p()}read <link or site> [question] - i open it and tell you what's there (or reply to a message with a link)`,
     ...(imageGenEnabled() ? [`${p()}image <what to draw> - i make you a picture (or just say "evilramzy draw me ...")`] : []),
     `${p()}news - latest ghana + world headlines (${p()}news ghana / ${p()}news world / ${p()}news <topic>)`,
+    `${p()}quiz [topic] - quiz battle, first right answer gets the point (${p()}quiz 10 networking). ${p()}leaderboard for the week`,
+    `${p()}remind <what> <when> - i tag you when it's time (or "evilramzy remind me to ... friday 6pm"). ${p()}reminders to see / cancel`,
+    `${p()}sticker - reply a picture and i make it a sticker${imageGenEnabled() ? ' (or ' + p() + 'sticker <idea> and i draw one)' : ''}`,
+    `voice notes - send me one (reply me or in dm) and i'll answer it. ${p()}transcribe on a voice note writes it out`,
+    `${p()}song <lyrics or description> - i find the song. or reply a voice note of someone singing/humming with ${p()}song`,
+    `${p()}cedi [amount currency] - today's rates (${p()}cedi 50 usd). ${p()}score [team] - latest result + next match (black stars by default)`,
     `${p()}find <anything> / ${p()}book <title> - if you like commands`,
     `${p()}remember <thing> - save an inside joke`,
     `${p()}lore - everything i remember about this chat`,
@@ -174,6 +181,37 @@ export function handle({ msg, chatJid, text, isAdmin, senderIds }) {
     case 'news':
       if (!config.news) return 'news is off on this bot';
       return { news: { arg: rest } };
+
+    case 'quiz':
+      if (!inGroup) return 'quizzes are for groups. start one in the group';
+      return { quiz: { args: rest } };
+    case 'stopquiz':
+      return { stopQuiz: true };
+    case 'leaderboard':
+    case 'lb':
+      return { leaderboard: true };
+
+    case 'remind':
+      if (!rest) return `remind you of what, and when? e.g. ${p()}remind submit the assignment friday 6pm`;
+      return { remind: { request: `remind me ${rest}` } };
+    case 'reminders':
+      return { reminders: { args: rest } };
+
+    case 'sticker':
+      return { sticker: { prompt: rest } };
+
+    case 'cedi':
+    case 'rate':
+    case 'convert':
+      return { cedi: { args: rest } };
+    case 'score':
+      return { score: { args: rest } };
+
+    case 'song':
+      return { song: { description: rest } };
+    case 'transcribe':
+    case 'tr':
+      return { transcribe: true };
 
     case 'spicy': {
       const v = onOff(cmd.args[0]);

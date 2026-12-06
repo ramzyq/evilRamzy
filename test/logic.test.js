@@ -1456,3 +1456,156 @@ test('links: made-up urls are removed, dead and empty pages dropped', async () =
   const kept = await lc.keepLiveLinks([{ url: 'https://real.example/gone' }, { url: 'https://real.example/ok' }]);
   assert.deepEqual(kept.map((l) => l.url), ['https://real.example/ok']);
 });
+
+// --- quizzes, reminders, stickers, live data, voice notes ----------------------
+
+test('quiz: args, answers, a round with a winner and a timeout', async () => {
+  const quiz = await import('../src/quiz.js');
+  assert.deepEqual(quiz.parseQuizArgs('7 dns records'), { count: 7, topic: 'dns records' });
+  assert.deepEqual(quiz.parseQuizArgs(''), { count: 5, topic: '' });
+  assert.equal(quiz.parseQuizArgs('50 x').count, 10);
+  const opts = ['Accra', 'Kumasi', 'Tamale', 'Cape Coast'];
+  assert.equal(quiz.answerIndex('b', opts), 1);
+  assert.equal(quiz.answerIndex('(C)', opts), 2);
+  assert.equal(quiz.answerIndex('cape coast', opts), 3);
+  assert.equal(quiz.answerIndex('lol this quiz hard', opts), null);
+  assert.equal(quiz.validQuestions({ questions: [{ question: 'q', options: ['A. x', 'y'], answer: 0 }] }).length, 0);
+  const [q] = quiz.validQuestions({ questions: [{ question: 'capital of ghana?', options: ['A) Accra', 'Kumasi', 'Tamale', 'Ho'], answer: 0, why: 'since 1877' }] });
+  assert.equal(q.options[0], 'Accra');
+
+  const sent = [];
+  let ended = false;
+  const points = {};
+  const round = quiz.createQuiz({
+    questions: [q, { ...q, question: 'again?' }],
+    topic: 'ghana',
+    send: async (t) => sent.push(t),
+    award: (k) => (points[k] = (points[k] ?? 0) + 1),
+    onEnd: () => (ended = true),
+    questionMs: 50,
+  });
+  await round.start();
+  assert.match(sent[0], /question 1\/2[\s\S]*A\. Accra/);
+  assert.equal(await round.answer({ text: 'b', personKey: 'p1', name: 'Kofi' }), 'wrong');
+  assert.equal(await round.answer({ text: 'a', personKey: 'p1', name: 'Kofi' }), 'already');
+  assert.equal(await round.answer({ text: 'a', personKey: 'p2', name: 'Ama' }), 'correct');
+  assert.match(sent.at(-1), /Ama got it/);
+  await new Promise((r) => setTimeout(r, 2700)); // next question
+  assert.ok(sent.some((t) => /question 2\/2/.test(t)));
+  await new Promise((r) => setTimeout(r, 2900)); // nobody answers: time up, then the end
+  assert.ok(sent.some((t) => /time up/.test(t)));
+  assert.ok(ended);
+  assert.match(sent.at(-1), /quiz over: ghana[\s\S]*Ama: 1/);
+  assert.equal(points.p2, 1);
+});
+
+test('quiz leaderboard is weekly', () => {
+  const g = 'quizgroup@g.us';
+  const mon = new Date('2026-12-07T10:00:00Z');
+  store.addQuizPoint(g, 'a', 'Ama', mon);
+  store.addQuizPoint(g, 'a', 'Ama', mon);
+  store.addQuizPoint(g, 'k', 'Kofi', mon);
+  assert.deepEqual(store.leaderboard(g, mon).map((e) => [e.name, e.points]), [['Ama', 2], ['Kofi', 1]]);
+  assert.deepEqual(store.leaderboard(g, new Date('2026-12-14T10:00:00Z')), []);
+});
+
+test('reminders: understood, saved, sent when due, listed and cancelled', async () => {
+  const r = await import('../src/reminders.js');
+  assert.ok(r.wantsReminder('evilramzy remind me to call mum at 6'));
+  assert.ok(!r.wantsReminder('this reminds me of something'));
+  const now = Date.parse('2026-12-06T10:00:00Z');
+  assert.ok(r.validReminder({ ok: false, problem: 'when?' }, now).problem);
+  assert.ok(r.validReminder({ ok: true, at: '2026-12-05T10:00:00Z', what: 'x' }, now).problem, 'past');
+  assert.deepEqual(r.validReminder({ ok: true, at: '2026-12-11T18:00:00Z', what: 'submit the assignment' }, now), { at: Date.parse('2026-12-11T18:00:00Z'), what: 'submit the assignment' });
+  assert.equal(r.whenText(Date.parse('2026-12-11T18:00:00Z')), 'fri 11 dec, 6:00 pm');
+
+  const user = '233200000001@s.whatsapp.net';
+  const ask = async (prompt) => {
+    assert.match(prompt, /remind me to submit/);
+    return { ok: true, at: '2026-12-11T18:00:00Z', what: 'submit the assignment' };
+  };
+  const line = await r.setReminder({ request: 'remind me to submit the assignment friday 6pm', chatJid: 'g@g.us', userJid: user, name: 'Ama', ask, now: new Date(now) });
+  assert.equal(line, "got it ⏰ i'll remind you to submit the assignment on fri 11 dec, 6:00 pm");
+  assert.match(r.remindersCommand(user, ''), /1\. submit the assignment - fri 11 dec/);
+
+  const sent = [];
+  await r.sendDue(async (jid, text, mentions) => (sent.push({ jid, text, mentions }), true), Date.parse('2026-12-11T18:00:10Z'));
+  assert.deepEqual(sent, [{ jid: 'g@g.us', text: '⏰ @233200000001 reminder: submit the assignment', mentions: [user] }]);
+  assert.match(r.remindersCommand(user, ''), /no reminders/);
+
+  await r.setReminder({ request: 'remind me to submit', chatJid: 'g@g.us', userJid: user, name: 'Ama', ask, now: new Date(now) });
+  assert.match(r.remindersCommand(user, 'cancel 1'), /cancelled: submit the assignment/);
+  assert.equal(store.remindersFor(user).length, 0);
+});
+
+test('stickers: intent and a 512x512 webp under 100 KB', async () => {
+  const { toSticker, wantsSticker } = await import('../src/stickermaker.js');
+  assert.ok(wantsSticker('evilramzy make this a sticker'));
+  assert.ok(wantsSticker('turn am into sticker'));
+  assert.ok(!wantsSticker('send me a sticker lol'));
+  const sharp = (await import('sharp')).default;
+  const png = await sharp({ create: { width: 900, height: 400, channels: 3, background: '#cc3300' } }).png().toBuffer();
+  const webp = await toSticker(png);
+  const meta = await sharp(webp).metadata();
+  assert.equal(meta.format, 'webp');
+  assert.equal(meta.width, 512);
+  assert.equal(meta.height, 512);
+  assert.ok(webp.length < 100 * 1024);
+});
+
+test('live data: rates and football from (fake) sources', async () => {
+  const live = await import('../src/live.js');
+  live._clearLive();
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('er-api')) return Response.json({ result: 'success', time_last_update_utc: 'Sun, 06 Dec 2026 00:02:31 +0000', rates: { USD: 1, GHS: 12, EUR: 0.9, GBP: 0.8, NGN: 1500, XOF: 600, CNY: 7 } });
+    if (u.includes('searchteams')) return Response.json({ teams: [{ idTeam: '1', strTeam: 'Ghana', strSport: 'Soccer', strGender: 'Female' }, { idTeam: '2', strTeam: 'Ghana', strSport: 'Soccer', strGender: 'Male' }] });
+    if (u.includes('eventslast')) return Response.json({ results: [{ idHomeTeam: '2', idAwayTeam: '9', strHomeTeam: 'Ghana', strAwayTeam: 'Somalia', intHomeScore: '2', intAwayScore: '0', strLeague: 'AFCON Qualifying', dateEvent: '2026-11-12' }] });
+    if (u.includes('eventsnext')) return Response.json({ events: null });
+    return new Response('', { status: 404 });
+  };
+  try {
+    assert.equal(live.currencyCode('Dollars'), 'USD');
+    assert.equal(live.currencyCode('naira'), 'NGN');
+    assert.match(await live.cediText(), /1 USD = GH₵12\b/);
+    assert.match(await live.cediText('50 usd'), /50 USD = \*600 GHS\*/);
+    assert.match(await live.cediText('1200 ghs eur'), /1,200 GHS = \*90 EUR\*/);
+    assert.match(await live.cediText('5 bitcoinz'), /don't know that currency/);
+    assert.match(await live.scoreText(), /Black Stars[\s\S]*Ghana 2-0 Somalia/);
+    assert.match(await live.liveForPrompt('how much is the dollar to cedi now'), /1 USD = GH₵12/);
+    assert.match(await live.liveForPrompt('did the black stars win their last match'), /Ghana 2-0 Somalia/);
+    assert.equal(await live.liveForPrompt('good morning everyone'), '');
+  } finally {
+    globalThis.fetch = real;
+    live._clearLive();
+  }
+});
+
+test('voice notes, songs and live data reach the prompt', async () => {
+  const { situationBrief } = await import('../src/persona.js');
+  const base = { kind: 'direct', speaker: 'Ama', text: '', roastLevel: 2 };
+  assert.match(situationBrief({ ...base, voice: 'own' }), /sent a VOICE NOTE, attached/);
+  assert.match(situationBrief({ ...base, text: 'evilramzy what is he saying', quoted: { text: '[voice note]', author: 'Kofi' }, voice: 'quoted' }), /voice note Ama replied to is attached/);
+  assert.match(situationBrief({ ...base, text: 'what song is this', songHunt: true }), /what song this is[\s\S]*look_up/);
+  assert.match(situationBrief({ ...base, text: 'dollar rate?', live: '1 USD = GH₵12' }), /LIVE DATA[\s\S]*GH₵12/);
+  const { audioOf, quotedInfoOf: qi } = await import('../src/util.js');
+  assert.deepEqual(audioOf({ audioMessage: { mimetype: 'audio/ogg; codecs=opus', seconds: 12, ptt: true } }), { node: { mimetype: 'audio/ogg; codecs=opus', seconds: 12, ptt: true }, mimeType: 'audio/ogg', seconds: 12, voiceNote: true });
+  const reply = { message: { extendedTextMessage: { text: 'what did he say', contextInfo: { stanzaId: 'x', participant: 'p@s.whatsapp.net', quotedMessage: { audioMessage: { seconds: 4 } } } } } };
+  assert.equal(qi(reply).hasAudio, true);
+});
+
+test('new commands parse', () => {
+  const run = (text, extra = {}) => commands.handle({ msg: { message: { conversation: text } }, chatJid: 'g@g.us', text, isAdmin: false, senderIds: ['1'], ...extra });
+  assert.deepEqual(run('!quiz 3 networking'), { quiz: { args: '3 networking' } });
+  assert.match(run('!quiz', { chatJid: '233@s.whatsapp.net' }), /for groups/);
+  assert.deepEqual(run('!lb'), { leaderboard: true });
+  assert.deepEqual(run('!remind call mum at 6'), { remind: { request: 'remind me call mum at 6' } });
+  assert.match(run('!remind'), /remind you of what/);
+  assert.deepEqual(run('!cedi 50 usd'), { cedi: { args: '50 usd' } });
+  assert.deepEqual(run('!score kotoko'), { score: { args: 'kotoko' } });
+  assert.deepEqual(run('!song the one that goes ayy'), { song: { description: 'the one that goes ayy' } });
+  assert.deepEqual(run('!tr'), { transcribe: true });
+  assert.deepEqual(run('!sticker'), { sticker: { prompt: '' } });
+  assert.match(run('!help'), /!quiz[\s\S]*!remind[\s\S]*!sticker[\s\S]*!transcribe[\s\S]*!song[\s\S]*!cedi/);
+});
