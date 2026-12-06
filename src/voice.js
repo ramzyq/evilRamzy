@@ -76,7 +76,8 @@ export function voiceEnabled() {
 
 // --- speech --------------------------------------------------------------------
 
-export const DEFAULT_ACCENT = 'natural Ghanaian English accent';
+export const DEFAULT_ACCENT =
+  'natural Ghanaian English accent, as spoken by young people in Accra and Kumasi whose first language is Twi (Akan): syllable-timed rhythm, full clear vowels, Ghanaian intonation. Not American, not British, not Nigerian';
 
 /**
  * How someone asked it to sound, from their message: an accent ("in a british
@@ -108,7 +109,7 @@ export function voiceStyleFrom(text) {
  */
 export function speechPrompt(text, { accent = '', delivery = '' } = {}) {
   return `# AUDIO PROFILE
-A young Ghanaian university student in Accra.
+${accent ? 'A young university student.' : 'A young Ghanaian university student in Accra, born and raised in Ghana.'}
 
 ## DIRECTOR'S NOTES
 Accent: ${accent ? `${accent} accent` : DEFAULT_ACCENT}.
