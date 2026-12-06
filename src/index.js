@@ -28,7 +28,7 @@ import { scoreText } from './football.js';
 import { createQuiz, parseQuizArgs, QUIZ_SCHEMA, quizPrompt, validQuestions } from './quiz.js';
 import { remindersCommand, setReminder, startReminders, wantsReminder } from './reminders.js';
 import { toSticker, wantsSticker } from './stickermaker.js';
-import { textToVoice, voiceEnabled, wantsVoiceReply } from './voice.js';
+import { textToVoice, voiceEnabled, voiceStyleFrom, wantsVoiceReply } from './voice.js';
 import { bubbleGapMs, noticeMs } from './pacing.js';
 import { enforceRetention, flush as flushMemory } from './memory.js';
 import { introMessage, wantsCourseSlides, wantsLink } from './persona.js';
@@ -187,7 +187,8 @@ async function speak({ chatJid, msg, situation, withImages = false, search = fal
   }
   if (situation.voiceReply && result.bubbles?.length) {
     const spoken = result.bubbles.join(' ');
-    const clip = await textToVoice(spoken);
+    // Ghanaian accent unless they asked for another accent / way of saying it.
+    const clip = await textToVoice(spoken, voiceStyleFrom(situation.text));
     if (!clip.error && (await whatsapp.sendVoice(chatJid, clip, { quoted: msg }))) {
       remember(chatJid, 'You', `[voice note] ${spoken}`, whatsapp.botNumbers());
       if (result.links?.length) await deliver({ chatJid, msg, result: { links: result.links, bubbles: [] }, kind: situation.kind });

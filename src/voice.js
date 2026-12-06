@@ -76,6 +76,49 @@ export function voiceEnabled() {
 
 // --- speech --------------------------------------------------------------------
 
+export const DEFAULT_ACCENT = 'natural Ghanaian English accent';
+
+/**
+ * How someone asked it to sound, from their message: an accent ("in a british
+ * accent", "with a nigerian voice") and/or a delivery ("whisper it", "say it
+ * slowly"). Only plain words are kept, so nothing can be smuggled into the
+ * prompt. Returns { accent, delivery } with '' for whatever wasn't asked.
+ */
+export function voiceStyleFrom(text) {
+  // "reply in a voice note with a british accent": the voice-note part isn't the accent.
+  const t = String(text ?? '').toLowerCase().replace(/\b(?:in|with|as|via|by)\s+(?:an?\s+)?(?:voice ?notes?|voice ?messages?|vn|audio)\b/g, ' ');
+  const clean =(s) => String(s ?? '').replace(/[^a-z\s-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  const accent = clean(t.match(/\b(?:in|with|using)\s+(?:an?\s+|the\s+)?([a-z][a-z\s-]{1,30}?)\s+(?:accent|voice)\b/)?.[1]);
+  const delivery = [];
+  if (/\bwhisper/.test(t)) delivery.push('whispering');
+  if (/\b(shout|yell)/.test(t)) delivery.push('shouting, loud');
+  if (/\bslow(ly)?\b/.test(t)) delivery.push('slowly');
+  if (/\b(fast|quickly)\b/.test(t)) delivery.push('fast');
+  for (const mood of ['excited', 'angry', 'sad', 'calm', 'serious', 'dramatic', 'sarcastic', 'happy', 'sleepy', 'romantic']) {
+    if (new RegExp(`\\b${mood}(ly)?\\b`).test(t)) delivery.push(mood);
+  }
+  return { accent: accent && !/^(a|my|your|his|her|the)$/.test(accent) ? accent : '', delivery: delivery.join(', ') };
+}
+
+/**
+ * The speech model's prompt, in the director's-notes layout its makers use:
+ * notes for how to sound, then a TRANSCRIPT section that is the only thing
+ * spoken. (Style mixed into the text itself sometimes got read out loud, and
+ * these models refuse a separate system instruction.)
+ */
+export function speechPrompt(text, { accent = '', delivery = '' } = {}) {
+  return `# AUDIO PROFILE
+A young Ghanaian university student in Accra.
+
+## DIRECTOR'S NOTES
+Accent: ${accent ? `${accent} accent` : DEFAULT_ACCENT}.
+Delivery: ${delivery || 'relaxed, warm, casual, like a voice note to friends. normal speed'}.
+Read ONLY the transcript below. Never read these notes or the headings.
+
+## TRANSCRIPT
+${text}`;
+}
+
 /**
  * Is a clip far longer than its words need? Then the model said more than
  * it was given (or stalled), and the reply goes out as text instead.
@@ -102,16 +145,14 @@ export function speakable(text) {
 }
 
 /** Gemini speech: { pcm (16-bit mono), rate } or { error }. */
-async function synthesize(text) {
+async function synthesize(text, style) {
   for (const model of TTS_MODELS) {
     try {
       const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-goog-api-key': config.gemini.apiKey },
         body: JSON.stringify({
-          // Only the words: style instructions in the same text sometimes get
-          // read out loud ("say in a relaxed ghanaian accent: ..."), so none.
-          contents: [{ parts: [{ text }] }],
+          contents: [{ parts: [{ text: speechPrompt(text, style) }] }],
           generationConfig: {
             responseModalities: ['AUDIO'],
             speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: config.voiceName } } },
@@ -170,12 +211,12 @@ function toOpus(pcm, rate) {
  * Turn reply text into a voice note: { buffer, seconds } or { error }.
  * error: 'off' (no ffmpeg / switched off) | 'empty' | 'tts' | 'encode'.
  */
-export async function textToVoice(text) {
+export async function textToVoice(text, style = {}) {
   if (!voiceEnabled()) return { error: 'off' };
   const words = speakable(text);
   if (!words) return { error: 'empty' };
   const started = Date.now();
-  const audio = await synthesize(words);
+  const audio = await synthesize(words, style);
   if (audio.error) return audio;
   const spokenSeconds = audio.pcm.length / 2 / audio.rate;
   if (tooLongForWords(spokenSeconds, words)) {
