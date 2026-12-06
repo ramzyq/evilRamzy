@@ -1999,3 +1999,20 @@ test('uninvited: no answering for classmates\' own work, and pushback is recogni
   assert.match(brief, /someone's own work/);
   assert.match(systemPrompt(), /never joke about suicide, self-harm/);
 });
+
+test('a message WhatsApp delivers twice is answered once', async () => {
+  const { alreadyHandled } = await import('../src/whatsapp.js');
+  const msg = { key: { remoteJid: 'dup@lid', id: 'ABC123' }, message: { conversation: 'Hii' } };
+  assert.equal(alreadyHandled(msg), false);
+  assert.equal(alreadyHandled({ ...msg }), true); // same id again
+  assert.equal(alreadyHandled({ key: { remoteJid: 'dup@lid', id: 'XYZ' } }), false);
+  assert.equal(alreadyHandled({ key: { remoteJid: 'other@lid', id: 'ABC123' } }), false); // other chat
+});
+
+test('voice: "i want a voice note", "sing for me", "narrate" ask for one; the bot knows it can', async () => {
+  const { wantsVoiceReply } = await import('../src/voice.js');
+  for (const t of ['no i want a voice note', 'sing for me', 'narrate me a story', 'gimme vn']) assert.ok(wantsVoiceReply(t), t);
+  for (const t of ['i want to see the notes', 'what is a voice note', 'tell me a story']) assert.ok(!wantsVoiceReply(t), t);
+  assert.match(systemPrompt(), /you CAN send voice notes/);
+  assert.match(systemPrompt(), /never cast yourself as an ai, bot, program or assistant/);
+});

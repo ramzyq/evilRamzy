@@ -48,6 +48,20 @@ let resetAuthPending = process.env.RESET_AUTH === 'true';
 
 // Group events in the first seconds after connecting are WhatsApp syncing
 // groups the bot is already in, not new invitations.
+// Messages already answered, by chat + id, so a re-delivery isn't answered twice.
+const HANDLED_KEEP = 2000;
+const handled = new Set();
+
+export function alreadyHandled(msg) {
+  const id = msg?.key?.id;
+  if (!id) return false;
+  const key = `${msg.key.remoteJid}|${id}`;
+  if (handled.has(key)) return true;
+  handled.add(key);
+  if (handled.size > HANDLED_KEEP) handled.delete(handled.values().next().value);
+  return false;
+}
+
 const JOIN_SETTLE_MS = 20_000;
 
 export function createWhatsApp({ onMessage, onJoinedGroup }) {
@@ -171,13 +185,19 @@ export function createWhatsApp({ onMessage, onJoinedGroup }) {
         // One line per incoming message, so "it didn't reply" can be told apart
         // from "it never got the message" (undecryptable, or replayed history).
         logger.info(
-          { type, chatJid: msg.key?.remoteJid, readable: Boolean(msg.message), stub: msg.messageStubType || undefined },
+          { type, chatJid: msg.key?.remoteJid, id: msg.key?.id, readable: Boolean(msg.message), stub: msg.messageStubType || undefined },
           'message received',
         );
       }
       if (type !== 'notify') return; // skip history sync so old messages never replay
       for (const msg of messages ?? []) {
         if (msg.key?.fromMe || !msg.message) continue;
+        // WhatsApp sometimes delivers one message twice (e.g. after repairing
+        // a message it couldn't decrypt). Answer each message once.
+        if (alreadyHandled(msg)) {
+          logger.info({ chatJid: msg.key?.remoteJid, id: msg.key?.id }, 'duplicate delivery ignored');
+          continue;
+        }
         // After the PC slept, WhatsApp delivers hours of missed messages as
         // "notify". Answering them now would spam the group with stale replies.
         const sentAt = Number(msg.messageTimestamp ?? 0) * 1000;
