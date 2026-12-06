@@ -7,12 +7,17 @@
  *   - GOOGLE_SEARCH=true: Gemini's built-in Google Search (needs billing).
  *   - BOOK_SEARCH (default on): a free find_free_books tool backed by
  *     OpenStax + Open Library, used whenever Google Search isn't available.
+ *   - WEB_SEARCH (default on): a look_up tool (search.js) for facts, people,
+ *     places and recent events: Wikipedia, Google News, and the whole web when
+ *     a Tavily key is set, reading the best pages.
  */
 import { findFreeBooks } from './books.js';
+import { headlinesForPrompt, todayLine } from './news.js';
+import { lookUp } from './search.js';
 import { config } from './config.js';
 import { logger } from './logger.js';
 import { addLore, loreFor, nameFor, recentLinesBy, remember, transcriptLines } from './memory.js';
-import { BUBBLE_SPLIT, PASS_TOKEN, explainPrompt, situationBrief, systemPrompt } from './persona.js';
+import { BUBBLE_SPLIT, PASS_TOKEN, explainPrompt, looksLikeRequest, readPrompt, situationBrief, systemPrompt } from './persona.js';
 import { profileFor, profileText } from './learning.js';
 import { stickerCandidates } from './stickers.js';
 import { store } from './store.js';
@@ -118,14 +123,37 @@ const BOOK_TOOL = {
   },
 };
 
+const LOOKUP_TOOL = {
+  name: 'look_up',
+  description:
+    "Look something up: searches Wikipedia, news and the web and reads the best pages. Use it whenever you're not sure of a " +
+    'fact or it may have changed: people, places, schools, events, prices, results, dates, anything recent, and especially ' +
+    'Ghana-specific or niche things. Returns numbered sources with their text; answer from them and cite the ones worth ' +
+    'opening with [[link:N]].',
+  parameters: {
+    type: 'object',
+    properties: {
+      query: { type: 'string', description: 'What to search for, as a short search query, e.g. "KNUST 2026 admission cut off points".' },
+      recent: { type: 'boolean', description: 'true for news and current events (what happened, latest, today, this week).' },
+    },
+    required: ['query'],
+  },
+};
+
 const googleSearchUsable = (situation) => config.googleSearch && !situation.searchDown;
+const lookUpUsable = (situation) => config.webSearch && !googleSearchUsable(situation);
 
 function toolsFor(search, situation) {
   if (!search) return undefined;
   if (googleSearchUsable(situation)) return [{ google_search: {} }];
-  if (config.bookSearch) return [{ functionDeclarations: [BOOK_TOOL] }];
-  return undefined;
+  const declarations = [];
+  if (config.bookSearch) declarations.push(BOOK_TOOL);
+  if (lookUpUsable(situation)) declarations.push(LOOKUP_TOOL);
+  return declarations.length ? [{ functionDeclarations: declarations }] : undefined;
 }
+
+// Kinds where someone is talking to the bot, so it gets the date and headlines.
+const ASKED = ['direct', 'dm', 'assist', 'find'];
 
 // --- Request ------------------------------------------------------------------
 
@@ -176,26 +204,39 @@ export function generationConfigFor(model) {
  * (the model's function call and our function response).
  */
 export function buildRequest({
-  chatJid, situation, images = [], search = false, model = config.gemini.model, extraContents = [],
+  chatJid, situation, images = [], search = false, model = config.gemini.model, extraContents = [], toolsDone = false,
 }) {
   const tools = toolsFor(search, situation);
+  const asked = ASKED.includes(situation.kind);
   const brief = situationBrief({
     ...situation,
     webSearch: Boolean(search && googleSearchUsable(situation)),
     bookSearch: Boolean(search && !googleSearchUsable(situation) && config.bookSearch),
+    lookUp: Boolean(search && lookUpUsable(situation)),
+    today: todayLine(),
+    headlines: asked ? headlinesForPrompt() : '',
   });
   const parts = [{ text: `${contextBlock(chatJid)}\n\n${brief}` }];
   for (const img of images) {
     parts.push({ inlineData: { mimeType: img.mimeType || 'image/jpeg', data: img.base64 } });
   }
   const spicy = situation.spicy !== false && situation.flirt !== false;
+  const generationConfig = generationConfigFor(model);
+  // Requests get a steadier model: fewer wisecracks in place of the answer.
+  if (asked && looksLikeRequest(situation.text)) generationConfig.temperature = Math.min(generationConfig.temperature, 0.55);
   const body = {
     systemInstruction: { parts: [{ text: systemPrompt() }] },
     contents: [{ role: 'user', parts }, ...extraContents],
-    generationConfig: generationConfigFor(model),
+    generationConfig,
     safetySettings: safetySettings(spicy),
   };
   if (tools) body.tools = tools;
+  // Out of tool rounds: the tools stay declared (the history has calls to
+  // them) but the model must now write its answer from what it found.
+  if (tools && toolsDone && !tools[0].google_search) {
+    body.toolConfig = { functionCallingConfig: { mode: 'NONE' } };
+    body.contents.push({ role: 'user', parts: [{ text: "(that's all the looking up you get. write your reply now from what you found; if it wasn't enough, say what you couldn't find.)" }] });
+  }
   return body;
 }
 
@@ -216,7 +257,7 @@ export function humanize(text) {
 
 // A message that talks about the bot's own settings or instructions gives the
 // game away; such messages are dropped rather than sent.
-const SETTINGS_LEAK = /\b(roast(ing)? level|chaos level|spicy ?mode|roast ?mode|18\+ (is )?(on|off)|flirt (is )?off|system prompt|my instructions)\b|default_api|find_free_books|functionCall|tool_code|google_search\s*[({]/i;
+const SETTINGS_LEAK = /\b(roast(ing)? level|chaos level|spicy ?mode|roast ?mode|18\+ (is )?(on|off)|flirt (is )?off|system prompt|my instructions)\b|default_api|find_free_books|look_up\s*[({]|functionCall|tool_code|google_search\s*[({]/i;
 
 /**
  * A book search the model wrote out as text instead of calling the tool, e.g.
@@ -224,7 +265,21 @@ const SETTINGS_LEAK = /\b(roast(ing)? level|chaos level|spicy ?mode|roast ?mode|
  * or 'find_free_books(query="calculus")'. Returns the query or null.
  */
 export function textualBookQuery(text) {
-  const m = String(text ?? '').match(/find_free_books\s*[({]\s*(?:["']?query["']?\s*[:=]\s*)?["']?([^"'})\n]+?)["']?\s*[})]/i);
+  return textualToolQuery(text, 'find_free_books');
+}
+
+/** The same for a look_up written out as text: { name, query } or null. */
+export function textualToolCall(text) {
+  for (const name of ['find_free_books', 'look_up']) {
+    const query = textualToolQuery(text, name);
+    if (query) return { name, query };
+  }
+  return null;
+}
+
+function textualToolQuery(text, name) {
+  const re = new RegExp(`${name}\\s*[({]\\s*(?:["']?query["']?\\s*[:=]\\s*)?["']?([^"'})\\n]+?)["']?\\s*(?:,[^})]*)?[})]`, 'i');
+  const m = String(text ?? '').match(re);
   return m ? m[1].trim().slice(0, 200) : null;
 }
 
@@ -288,8 +343,8 @@ export function parseOutput(raw) {
   // bracket scraps like "[][]" from half-written tags, nor tool calls the
   // model wrote out as text (the search itself is run separately).
   text = text
-    .replace(/```(?:tool_code|tool_call|python)?[^`]*?(?:find_free_books|default_api|google_search)[\s\S]*?```/gi, '')
-    .replace(/(?:declaration\s*:\s*)?(?:default_api\s*[:.]\s*)?find_free_books\s*[({][^})]*[})]/gi, '')
+    .replace(/```(?:tool_code|tool_call|python)?[^`]*?(?:find_free_books|look_up|default_api|google_search)[\s\S]*?```/gi, '')
+    .replace(/(?:declaration\s*:\s*)?(?:default_api\s*[:.]\s*)?(?:find_free_books|look_up)\s*[({][^})]*[})]/gi, '')
     .replace(/\[\[[^\]]*\]\]/g, '')
     .replace(/\[\s*\]/g, '');
 
@@ -312,9 +367,11 @@ export function parseOutput(raw) {
 /** Pick the book results to attach: the ones the model cited, else the top two. */
 export function chooseBookLinks(results, linkRefs) {
   const cited = linkRefs.map((n) => results[n - 1]).filter(Boolean);
-  const chosen = cited.length ? cited : results.slice(0, 2);
+  // Uncited books still go out (that's what was asked for); uncited look-up
+  // sources don't: the answer itself is the point there.
+  const chosen = cited.length ? cited : results.filter((r) => !r.web).slice(0, 2);
   return [...new Set(chosen)]
-    .filter((b) => !isBlockedUrl(b.url))
+    .filter((b) => b.url && !isBlockedUrl(b.url))
     .slice(0, 3)
     .map((b) => ({ url: b.url, title: b.title, pdf: b.pdf && !isBlockedUrl(b.pdf) ? b.pdf : null }));
 }
@@ -467,17 +524,34 @@ export function reasonFor(status) {
   return 'api';
 }
 
-/** Run the function calls in a model turn. Returns [functionResponse parts, book results]. */
-async function runTools(calls) {
+/**
+ * Run the function calls in a model turn. Returns [functionResponse parts,
+ * linkable results]. `offset` continues the [[link:N]] numbering from
+ * earlier rounds, so every number the model sees means one thing.
+ */
+async function runTools(calls, offset0 = 0) {
   const parts = [];
   const books = [];
   for (const call of calls) {
     let response;
-    if (call.name === BOOK_TOOL.name) {
+    if (call.name === LOOKUP_TOOL.name) {
+      const query = String(call.args?.query ?? '').slice(0, 200);
+      const sources = query ? await lookUp(query, { recent: Boolean(call.args?.recent) }) : [];
+      const offset = offset0 + books.length;
+      // Google News links are long redirect pages, useless as a link in chat.
+      books.push(...sources.map((s) => ({ url: /news\.google\.com/.test(s.url ?? '') ? '' : s.url, title: s.title, web: true })));
+      response = {
+        sources: sources.map((s) => ({ n: offset + s.n, kind: s.kind, title: s.title, ...(s.text ? { text: s.text } : {}) })),
+        note: sources.length
+          ? 'answer from these sources, in your own words and your usual style. prefer the newest for anything that changes. ' +
+            "if they don't answer it, say you couldn't find it rather than guessing. cite a source with [[link:n]] only if it's worth opening."
+          : "nothing found. say you couldn't find anything on it; don't make anything up.",
+      };
+    } else if (call.name === BOOK_TOOL.name) {
       const query = String(call.args?.query ?? '').slice(0, 200);
       const found = query ? await findFreeBooks(query) : [];
       logger.info({ query, results: found.length }, 'book search');
-      const offset = books.length;
+      const offset = offset0 + books.length;
       books.push(...found);
       response = {
         results: found.map((b, i) => ({ n: offset + i + 1, title: b.title, source: b.source, has_pdf: Boolean(b.pdf) })),
@@ -510,7 +584,7 @@ export async function think({ chatJid, situation, images = [], search = false })
   for (let round = 0; ; round += 1) {
     const allowTools = round < MAX_TOOL_ROUNDS;
     let result = await callWithFallback((model) =>
-      buildRequest({ chatJid, situation: sit, images, search: search && allowTools, model, extraContents }),
+      buildRequest({ chatJid, situation: sit, images, search: search && (allowTools || extraContents.length > 0), model, extraContents, toolsDone: !allowTools }),
     );
 
     // Google Search has its own quota (none on new free-tier projects). Fall
@@ -519,7 +593,7 @@ export async function think({ chatJid, situation, images = [], search = false })
       logger.warn('google search quota exhausted or unavailable, using free book search instead');
       sit = { ...sit, searchDown: true };
       result = await callWithFallback((model) =>
-        buildRequest({ chatJid, situation: sit, images, search: search && allowTools, model, extraContents }),
+        buildRequest({ chatJid, situation: sit, images, search: search && (allowTools || extraContents.length > 0), model, extraContents, toolsDone: !allowTools }),
       );
     }
     if (!result.data) return { ok: false, reason: reasonFor(result.error?.status) };
@@ -532,15 +606,34 @@ export async function think({ chatJid, situation, images = [], search = false })
     // Light models sometimes *write* the tool call as text instead of making
     // it ("declaration:default_api:find_free_books{query:...}"). Run it anyway
     // and give the results back as a normal message, so the reply is real.
-    if (!calls.length && allowTools && search && config.bookSearch) {
+    if (!calls.length && allowTools && search) {
       const text = (content?.parts ?? []).map((p) => p.text ?? '').join('');
-      const query = textualBookQuery(text);
+      const written = textualToolCall(text);
+      if (written?.name === LOOKUP_TOOL.name && lookUpUsable(sit)) {
+        logger.warn({ query: written.query }, 'model wrote the look-up as text, running it for real');
+        const [responseParts, found] = await runTools([{ name: LOOKUP_TOOL.name, args: { query: written.query } }], bookResults.length);
+        bookResults.push(...found);
+        const { sources = [], note = '' } = responseParts[0].functionResponse.response;
+        const listing = sources.length
+          ? sources.map((s) => `${s.n}. ${s.title}${s.text ? `\n${s.text}` : ''}`).join('\n\n')
+          : 'nothing found.';
+        extraContents.push(
+          { role: 'model', parts: [{ text: `(looked up "${written.query}")` }] },
+          {
+            role: 'user',
+            parts: [{ text: `look-up results for "${written.query}":\n${listing}\n\n${note}\nnow write your actual reply to the person. never write tool calls or code-like text.` }],
+          },
+        );
+        continue;
+      }
+      const query = written?.name === BOOK_TOOL.name && config.bookSearch ? written.query : null;
       if (query) {
         logger.warn({ query }, 'model wrote the book search as text, running it for real');
-        const [, books] = await runTools([{ name: BOOK_TOOL.name, args: { query } }]);
+        const offset = bookResults.length;
+        const [, books] = await runTools([{ name: BOOK_TOOL.name, args: { query } }], offset);
         bookResults.push(...books);
         const listing = books.length
-          ? books.map((b, i) => `${i + 1}. ${b.title} (${b.source})${b.pdf ? ' [pdf]' : ''}`).join('\n')
+          ? books.map((b, i) => `${offset + i + 1}. ${b.title} (${b.source})${b.pdf ? ' [pdf]' : ''}`).join('\n')
           : 'nothing legal and free found.';
         extraContents.push(
           { role: 'model', parts: [{ text: `(searched free books for "${query}")` }] },
@@ -560,7 +653,7 @@ export async function think({ chatJid, situation, images = [], search = false })
 
     // Echo the model's turn back unchanged (it may carry thought signatures),
     // then answer its calls.
-    const [responseParts, books] = await runTools(calls);
+    const [responseParts, books] = await runTools(calls, bookResults.length);
     bookResults.push(...books);
     extraContents.push(content, { role: 'user', parts: responseParts });
   }
@@ -722,6 +815,38 @@ export async function explain({ chatJid, topic = '', quotedText = '', images = [
   let text = toWhatsAppFormat(raw);
   if (candidate?.finishReason === 'MAX_TOKENS') text += '\n\n_(cut off, it was getting long. ask about a specific part for more)_';
   logger.info({ chatJid, chars: text.length }, 'explained');
+  return { ok: true, messages: splitForWhatsApp(text) };
+}
+
+/**
+ * !read: a rundown of a web page (or the answer to a question about it).
+ * `page` is web.pageForPrompt() text. Same result shape as explain().
+ */
+export async function readPage({ chatJid, page, question = '' }) {
+  if (!config.gemini.apiKey) return { ok: false, reason: 'no_key' };
+  if (store.capReached()) return { ok: false, reason: 'cap' };
+
+  const ask = `${question ? `their question: ${question}` : 'they want a rundown of this page.'}
+
+THE PAGE:
+"""
+${page}
+"""`;
+  const { data, error } = await callWithFallback((model) => ({
+    systemInstruction: { parts: [{ text: readPrompt() }] },
+    contents: [{ role: 'user', parts: [{ text: ask }] }],
+    generationConfig: { ...generationConfigFor(model), temperature: 0.3, maxOutputTokens: EXPLAIN_MAX_TOKENS },
+    safetySettings: safetySettings(false),
+  }));
+  if (!data) return { ok: false, reason: reasonFor(error?.status) };
+  store.recordTokens(data.usageMetadata?.totalTokenCount ?? 0);
+
+  const candidate = data.candidates?.[0];
+  if (data.promptFeedback?.blockReason || candidate?.finishReason === 'SAFETY') return { ok: false, reason: 'blocked' };
+  const raw = (candidate?.content?.parts ?? []).map((p) => p.text ?? '').join('').trim();
+  if (!raw) return { ok: false, reason: 'empty' };
+  const text = toWhatsAppFormat(raw);
+  logger.info({ chatJid, chars: text.length }, 'read page summarised');
   return { ok: true, messages: splitForWhatsApp(text) };
 }
 

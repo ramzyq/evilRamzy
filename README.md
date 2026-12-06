@@ -89,6 +89,12 @@ It sends the link, and the PDF itself as a WhatsApp file when one exists (e.g. C
 
 **General links (sites, videos, docs) need Google Search**, which needs billing on the Google Cloud project behind your API key (new free-tier projects get no search quota). Set `GOOGLE_SEARCH=true` once billing is on. Until then the bot can name a well-known site it's sure of, but never invents URLs.
 
+## Websites, looking things up, and the news
+
+- **Links:** tag the bot with a link (or reply to a message that has one) and ask about it; it opens the page and answers from it. `!read <link or site> [question]` gives a full rundown, e.g. `!read ug.edu.gh when do admissions close` or `!read myjoyonline`. Only public sites are opened, never anything on the laptop or local network.
+- **Looking things up:** when someone asks it something it isn't sure of (people, places, schools, prices, results, anything recent or niche), it searches by itself and answers from what it reads: Wikipedia and Google News always, and the whole web when `TAVILY_API_KEY` is set (free key at tavily.com, 1,000 searches a month). A looked-up answer uses 2-3 Gemini requests instead of 1. `WEB_SEARCH=false` turns it off.
+- **News:** it reads Ghana and world headlines every 30 minutes (Google News, MyJoyOnline, Graphic Online, BBC) and knows today's date, so it can talk about what's happening. `!news`, `!news ghana`, `!news world`, `!news <topic>` list headlines (no Gemini request). It never posts news on its own. `NEWS=false` turns it off.
+
 ## Stickers
 
 The bot builds its own sticker stash:
@@ -126,7 +132,7 @@ The hourly cap matters. Steeze Smartbot answers anything that replies to it, so 
 
 You don't need any of these to talk to it.
 
-Everyone: `!help`, `!explain`, `!generate`, `!style`, `!learn me off/on`, `!roast` (reply to someone), `!find`, `!book`, `!remember`, `!lore`, `!spicy on/off`, `!flirt on/off`, `!optout` / `!optin` (being roasted), `!id`, `!whois`
+Everyone: `!help`, `!explain`, `!generate`, `!style`, `!learn me off/on`, `!roast` (reply to someone), `!read`, `!news`, `!find`, `!book`, `!remember`, `!lore`, `!spicy on/off`, `!flirt on/off`, `!optout` / `!optin` (being roasted), `!id`, `!whois`
 Admins: `!chaos 0-3`, `!roastmode 0-3`, `!learn on/off/reset`, `!spicymode on/off`, `!forget <n>`, `!intro`, `!off`, `!on`, `!mute`, `!unmute`, `!status`
 
 ## Setup

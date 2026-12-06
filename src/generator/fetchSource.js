@@ -58,7 +58,7 @@ export function isPrivateAddress(ip) {
   return v6 === '::1' || v6 === '::' || v6.startsWith('fc') || v6.startsWith('fd') || v6.startsWith('fe80');
 }
 
-async function assertPublic(url) {
+export async function assertPublic(url) {
   const u = new URL(url);
   if (!['http:', 'https:'].includes(u.protocol)) throw Object.assign(new Error('bad protocol'), { code: 'bad_link' });
   if (isBlockedUrl(url)) throw Object.assign(new Error('blocked host'), { code: 'blocked' });

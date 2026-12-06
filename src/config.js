@@ -94,6 +94,13 @@ export const config = {
   googleSearch: bool('GOOGLE_SEARCH', false),
   // Free legal book finder (OpenStax + public-domain Open Library), no key.
   bookSearch: bool('BOOK_SEARCH', true),
+  // Look-ups the model can make by itself: Wikipedia and Google News (no key),
+  // plus the whole web when TAVILY_API_KEY is set, reading the pages it finds.
+  webSearch: bool('WEB_SEARCH', true),
+  // Free key from tavily.com (1,000 searches a month) for general web search.
+  tavilyKey: str('TAVILY_API_KEY', ''),
+  // Keep up with Ghana and world headlines (free news feeds, every 30 min).
+  news: bool('NEWS', true),
   // Largest PDF the bot downloads and sends as a file (OpenStax books are big).
   maxPdfMb: int('MAX_PDF_MB', 100),
 
@@ -117,7 +124,7 @@ export const config = {
 };
 
 /** Can the bot look anything up at all? */
-config.searchEnabled = config.googleSearch || config.bookSearch;
+config.searchEnabled = config.googleSearch || config.bookSearch || config.webSearch;
 
 export function redacted() {
   return {
@@ -135,6 +142,8 @@ export function redacted() {
     defaultChaos: config.defaultChaos,
     googleSearch: config.googleSearch,
     bookSearch: config.bookSearch,
+    webSearch: config.webSearch ? (config.tavilyKey ? 'web + wikipedia + news' : 'wikipedia + news (no TAVILY_API_KEY)') : false,
+    news: config.news,
     loginMethod: config.loginMethod,
   };
 }

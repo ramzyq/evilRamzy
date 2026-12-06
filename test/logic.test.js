@@ -710,7 +710,8 @@ test('roast levels: per chat, admin-only, level 0 disables !roast, every turn st
   assert.ok(brief(0).includes("in this chat you don't roast anyone") && brief(0).includes('even if someone asks for a roast'));
   assert.ok(brief(1).includes('gentle and affectionate') && brief(1).includes('no threats'));
   assert.ok(brief(3).includes('go savage') && brief(3).includes('never their looks'));
-  assert.ok(situationBrief({ kind: 'direct', speaker: 'A', text: 'x' }).includes('in this chat you roast as usual'));
+  assert.ok(brief(3).includes('does NOT mean roast more often'));
+  assert.ok(situationBrief({ kind: 'direct', speaker: 'A', text: 'x' }).includes('when someone asks for a roast (or insults you first), roast normally. otherwise no roasting'));
   assert.ok(!/ROAST LEVEL/.test(brief(0) + brief(1) + brief(3))); // no label for the model to echo
 
   // Messages that leak the bot's settings, and bracket scraps, never get sent.
@@ -752,15 +753,33 @@ test('reaction and other tags work even when the model mangles the format', () =
 
 test('assistant first: questions get a "just answer it" instruction; flirting only if they start it', async () => {
   const { situationBrief, looksLikeRequest } = await import('../src/persona.js');
-  for (const q of ['evilramzy what is recursion', 'can you help me with my assignment', 'evilramzy explain normalization', 'evilramzy abeg send me the calculus pdf']) {
+  const asks = [
+    'evilramzy what is recursion', 'can you help me with my assignment', 'evilramzy explain normalization',
+    'evilramzy abeg send me the calculus pdf', 'can you help him woo vanessa?', 'drop a rizz so abdul send it to vanessa',
+    '@233200000000 write me a caption for my pic', 'evilramzy give him advice',
+  ];
+  for (const q of asks) {
     assert.ok(looksLikeRequest(q), q);
-    assert.ok(situationBrief({ kind: 'direct', speaker: 'A', text: q }).includes('this is a question or request: answer it properly'), q);
+    const brief = situationBrief({ kind: 'direct', speaker: 'A', text: q, quoted: { text: 'earlier', author: 'B' } });
+    // The "do what they asked" instruction comes last, after the message itself.
+    assert.match(brief.split('\n').at(-1), /^>>> A is asking you for something\. do exactly what they asked/, q);
   }
-  for (const b of ['lmaooo', 'evilramzy you look nice today', 'evilramzy you be useless bot roast me']) {
+  for (const b of ['lmaooo', 'evilramzy you look nice today', 'evilramzy you be useless bot roast me', 'bro is mad', 'not vanessa again']) {
     assert.ok(!looksLikeRequest(b), b);
+    assert.doesNotMatch(situationBrief({ kind: 'direct', speaker: 'A', text: b }), />>> A is asking/, b);
   }
+  // Talking to the bot without asking for a roast: told plainly not to roast.
+  const noRoast = />>> nobody asked for a roast here/;
+  assert.match(situationBrief({ kind: 'direct', speaker: 'A', text: 'evilramzy i just passed my exams', roastLevel: 3 }), noRoast);
+  assert.match(situationBrief({ kind: 'direct', speaker: 'A', text: 'evilramzy i finished cooking jollof' }), noRoast);
+  assert.doesNotMatch(situationBrief({ kind: 'direct', speaker: 'A', text: 'evilramzy roast abdul' }), noRoast);
+  assert.doesNotMatch(situationBrief({ kind: 'direct', speaker: 'A', text: 'evilramzy cook him' }), noRoast);
+  assert.ok(systemPrompt().includes('good news (passed an exam'));
   const prompt = systemPrompt();
   assert.ok(prompt.includes('first and foremost you\'re genuinely useful'));
+  assert.ok(prompt.includes('you are an assistant first, not a roast bot'));
+  assert.ok(prompt.includes('roast ONLY when someone asks for a roast or insults you first'));
+  assert.ok(!prompt.includes('brags/says something ridiculous'));
   assert.ok(prompt.includes('never start flirting yourself, and never flirt in reply to a question or request'));
   assert.ok(prompt.includes('never bring up sexual stuff yourself'));
   assert.ok(!prompt.includes('flirting is ON by default'));
@@ -1166,4 +1185,142 @@ test('commands: anyone gets !help (any case / spacing); members are told when a 
   assert.match(commands.handle({ ...g, isAdmin: false, text: '!learn off' }), /admins only/);
   assert.match(commands.handle({ ...g, isAdmin: false, text: '!blah' }), /don't know "!blah"/);
   assert.match(commands.handle({ ...g, isAdmin: true, text: '!blah' }), /don't know "!blah"/);
+});
+
+// --- Websites, look-ups and news -----------------------------------------------
+
+test('htmlToText keeps the article, drops scripts, menus and repeated lines', async () => {
+  const { htmlToText } = await import('../src/web.js');
+  const body = 'The admission list is out. Cut-off point is 12 for nursing. '.repeat(12);
+  const html = `<html><head><title>UG &amp; You</title><meta name="description" content="Official site"><script>var x=1</script></head>
+    <body><nav><a>Home</a><a>About</a></nav><article><h1>Admissions 2026</h1><p>${body}</p><ul><li>Apply by 1 March</li></ul></article>
+    <footer>© 2026</footer></body></html>`;
+  const page = htmlToText(html);
+  assert.equal(page.title, 'UG & You');
+  assert.equal(page.description, 'Official site');
+  assert.match(page.text, /Admissions 2026/);
+  assert.match(page.text, /- Apply by 1 March/);
+  assert.doesNotMatch(page.text, /var x|Home|©/);
+
+  const noArticle = htmlToText('<body><nav>Menu</nav><p>Short page &#8212; hi</p><footer>bye</footer></body>');
+  assert.equal(noArticle.text, 'Short page — hi');
+  assert.match(htmlToText(`<body><p>${'x'.repeat(50)}</p></body>`, 20).text, /\[\.\.\.page continues\]$/);
+});
+
+test('site names become addresses to try; !read splits site from question', async () => {
+  const { siteCandidates, readTarget } = await import('../src/web.js');
+  assert.deepEqual(siteCandidates('https://ug.edu.gh/news).'), ['https://ug.edu.gh/news']);
+  assert.deepEqual(siteCandidates('knust.edu.gh'), ['https://knust.edu.gh']);
+  assert.deepEqual(siteCandidates('MyJoyOnline')[0], 'https://myjoyonline.com');
+  assert.deepEqual(siteCandidates('   '), []);
+
+  assert.deepEqual(readTarget('ug.edu.gh when do admissions close'), { site: 'ug.edu.gh', question: 'when do admissions close' });
+  assert.deepEqual(readTarget('what is this https://x.com/a?b=1 about'), { site: 'https://x.com/a?b=1', question: 'what is this about' });
+  assert.deepEqual(readTarget('summarise it', 'check https://ghanaweb.com/story'), { site: 'https://ghanaweb.com/story', question: 'summarise it' });
+  assert.deepEqual(readTarget('', 'look https://a.com'), { site: 'https://a.com', question: '' });
+});
+
+test('!read and !news commands', () => {
+  const msg = { message: { conversation: 'x' } };
+  const run = (text) => commands.handle({ msg, chatJid: 'g@g.us', text, isAdmin: false, senderIds: ['1'] });
+  assert.match(run('!read'), /read what\?/);
+  assert.deepEqual(run('!read myjoyonline.com'), { read: { target: 'myjoyonline.com', quotedText: '' } });
+  assert.deepEqual(run('!news'), { news: { arg: '' } });
+  assert.deepEqual(run('!news ghana'), { news: { arg: 'ghana' } });
+  assert.match(run('!help'), /!read <link or site>/);
+  assert.match(run('!help'), /!news/);
+});
+
+test('news feeds: Google News titles split into story + outlet; merged newest first without repeats', async () => {
+  const { parseFeed, mergeItems, headlines, headlinesForPrompt, newsText, _setItems } = await import('../src/news.js');
+  const xml = `<rss><channel>
+    <item><title>Cedi gains against dollar - GhanaWeb</title><link>https://n/1</link><pubDate>Sat, 05 Dec 2026 07:10:12 GMT</pubDate></item>
+    <item><title><![CDATA[Black Stars name squad &amp; coach]]></title><link>https://n/2</link><pubDate>Sat, 05 Dec 2026 09:00:00 GMT</pubDate></item>
+  </channel></rss>`;
+  const gn = parseFeed(xml, { name: 'Google News Ghana', region: 'ghana' });
+  assert.equal(gn[0].title, 'Cedi gains against dollar');
+  assert.equal(gn[0].source, 'GhanaWeb');
+  assert.equal(gn[1].title, 'Black Stars name squad & coach');
+  const joy = parseFeed(xml, { name: 'MyJoyOnline', region: 'ghana' });
+  assert.equal(joy[0].title, 'Cedi gains against dollar - GhanaWeb'); // only Google News titles are split
+  assert.equal(joy[0].source, 'MyJoyOnline');
+
+  const now = Date.parse('2026-12-05T10:00:00Z');
+  const merged = mergeItems(
+    [{ title: 'Old story', source: 'A', at: now - 3 * 86400000, region: 'ghana' }, { title: 'CEDI gains against dollar!', source: 'B', at: now - 1000, region: 'ghana' }],
+    gn,
+    now,
+  );
+  assert.deepEqual(merged.map((m) => m.title), ['CEDI gains against dollar!', 'Black Stars name squad & coach']);
+
+  _setItems([
+    { title: 'g1', source: 'Joy', at: now, region: 'ghana' },
+    { title: 'g2', source: 'Joy', at: now - 1, region: 'ghana' },
+    { title: 'g3', source: 'Graphic', at: now - 2, region: 'ghana' },
+    { title: 'w1', source: 'BBC', at: now - 3, region: 'world' },
+  ]);
+  // One per outlet first, so a single outlet doesn't fill a short list.
+  assert.deepEqual(headlines({ region: 'ghana', limit: 2 }).map((h) => h.title), ['g1', 'g3']);
+  assert.match(headlinesForPrompt(), /ghana:\n- g1 \(Joy/);
+  assert.match(headlinesForPrompt(), /world:\n- w1 \(BBC/);
+  const text = await newsText('');
+  assert.match(text, /^\*ghana\*\n• g1 _\(Joy, /);
+  assert.match(text, /\*world\*\n• w1/);
+  assert.doesNotMatch(await newsText('world'), /ghana/);
+  _setItems([]);
+});
+
+test('the bot knows the date, gets the look_up tool, and sees pages linked in chat', async () => {
+  const { situationBrief } = await import('../src/persona.js');
+  const body = buildRequest({ chatJid: 'web1', situation: { kind: 'direct', speaker: 'Ama', text: 'who won?' }, search: true });
+  const names = body.tools[0].functionDeclarations.map((d) => d.name);
+  assert.deepEqual(names, ['find_free_books', 'look_up']);
+  assert.match(body.contents[0].parts[0].text, /right now it's \w+day, \d+ \w+ 20\d\d/);
+
+  config.webSearch = false;
+  try {
+    const off = buildRequest({ chatJid: 'web1', situation: { kind: 'direct', speaker: 'Ama', text: 'x' }, search: true });
+    assert.deepEqual(off.tools[0].functionDeclarations.map((d) => d.name), ['find_free_books']);
+  } finally {
+    config.webSearch = true;
+  }
+
+  const withPage = situationBrief({ kind: 'direct', speaker: 'Ama', text: 'what is this', page: 'URL: https://a.com\nTEXT:\nhello' });
+  assert.match(withPage, /THE LINK in this conversation[\s\S]*URL: https:\/\/a\.com/);
+  const broken = situationBrief({ kind: 'direct', speaker: 'Ama', text: 'what is this', pageError: 'the page does not exist (404)' });
+  assert.match(broken, /couldn't open it: the page does not exist \(404\)/);
+});
+
+test('look_up runs Wikipedia + news, hands the model the sources, and only cited ones become links', async () => {
+  const { textualToolCall } = await import('../src/brain.js');
+  assert.deepEqual(textualToolCall('default_api.look_up(query="KNUST cut off", recent=true)'), { name: 'look_up', query: 'KNUST cut off' });
+  assert.equal(parseOutput('ok look_up(query="x") done').bubbles.join(' ').includes('look_up'), false);
+
+  const call = { status: 200, body: { candidates: [{ content: { role: 'model', parts: [{ functionCall: { name: 'look_up', args: { query: 'current asantehene' } } }] } }] } };
+  const answer = (text) => ({ status: 200, body: { candidates: [{ content: { parts: [{ text }] }, finishReason: 'STOP' }] } });
+  const other = (u) => {
+    if (u.includes('list=search')) return new Response(JSON.stringify({ query: { search: [{ title: 'Osei Tutu II' }] } }));
+    if (u.includes('prop=extracts')) {
+      return new Response(JSON.stringify({ query: { pages: { 1: { title: 'Osei Tutu II', extract: 'Otumfuo Osei Tutu II is the 16th Asantehene.' } } } }));
+    }
+    if (u.includes('news.google.com')) {
+      return new Response('<rss><item><title>Asantehene marks 25 years - MyJoyOnline</title><link>https://n/1</link><pubDate>Fri, 04 Dec 2026 10:00:00 GMT</pubDate></item></rss>');
+    }
+    return new Response('nope', { status: 404 });
+  };
+  const situation = { kind: 'direct', speaker: 'Kojo', text: 'evilramzy who be the asantehene now' };
+  const { result, calls } = await withRoutedFetch([call, answer('Otumfuo Osei Tutu II, 16th Asantehene [[link:1]]')], other, () =>
+    think({ chatJid: 'web2', situation, search: true }),
+  );
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.bubbles, ['Otumfuo Osei Tutu II, 16th Asantehene']);
+  assert.deepEqual(result.links.map((l) => l.url), ['https://en.wikipedia.org/wiki/Osei_Tutu_II']);
+  const sent = calls[1].body.contents.at(-1).parts[0].functionResponse;
+  assert.equal(sent.name, 'look_up');
+  assert.equal(sent.response.sources[0].text, 'Otumfuo Osei Tutu II is the 16th Asantehene.');
+  assert.match(sent.response.sources[1].title, /Asantehene marks 25 years \(MyJoyOnline/);
+
+  // Not cited -> the answer goes out without links.
+  const quiet = await withRoutedFetch([call, answer('Osei Tutu II')], other, () => think({ chatJid: 'web3', situation, search: true }));
+  assert.deepEqual(quiet.result.links, []);
 });

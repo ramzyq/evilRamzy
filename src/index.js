@@ -7,7 +7,7 @@
 import { config, configProblems, redacted } from './config.js';
 import { logger } from './logger.js';
 import { createWhatsApp } from './whatsapp.js';
-import { askJson, describeSticker, explain, nameFor, pickSticker, recentLinesBy, remember, think } from './brain.js';
+import { askJson, describeSticker, explain, nameFor, pickSticker, readPage, recentLinesBy, remember, think } from './brain.js';
 import { due, dueGroups, observe, review } from './learning.js';
 import * as commands from './commands.js';
 import { fetchPdf, looksLikePdf } from './files.js';
@@ -20,6 +20,8 @@ import { generateDocument } from './generator/generate.js';
 import { renderDocument } from './generator/render.js';
 import { parseRequest } from './generator/request.js';
 import { acquireLock, releaseLock } from './lock.js';
+import { newsText, startNews } from './news.js';
+import { pageForPrompt, readSite, readTarget } from './web.js';
 import { bubbleGapMs, noticeMs } from './pacing.js';
 import { enforceRetention, flush as flushMemory } from './memory.js';
 import { introMessage, wantsCourseSlides, wantsLink } from './persona.js';
@@ -265,6 +267,12 @@ async function onMessage(msg) {
       if (g === 'warn') await whatsapp.reply(chatJid, pick(RATE_LIMIT_LINES), { quoted: msg });
       if (g === 'ok') await handleExplain({ msg, chatJid, topic: result.explain.topic, quoted, imageAttached });
     }
+    if (result.read) {
+      const g = gate(ids, speaker, isAdmin);
+      if (g === 'warn') await whatsapp.reply(chatJid, pick(RATE_LIMIT_LINES), { quoted: msg });
+      if (g === 'ok') await handleRead({ msg, chatJid, ...result.read });
+    }
+    if (result.news) await handleNews({ msg, chatJid, arg: result.news.arg });
     if (result.roast) await handleRoast({ msg, chatJid, ids, isAdmin, speaker, text, targetJid: result.roast.targetJid });
     if (result.find) {
       const g = gate(ids, speaker, isAdmin);
@@ -301,10 +309,17 @@ async function onMessage(msg) {
     const g = gate(ids, speaker, isAdmin);
     if (g === 'warn') await whatsapp.reply(chatJid, pick(RATE_LIMIT_LINES), { quoted: msg });
     if (g !== 'ok') return;
+    // A link in the message (or the one it replies to) gets opened and read.
+    const link = findLink(text) || findLink(quoted?.text);
+    let linked = {};
+    if (link) {
+      whatsapp.startTyping(chatJid);
+      linked = await linkedPage(link);
+    }
     await speak({
       chatJid,
       msg,
-      situation: { ...base, kind: inGroup ? 'direct' : 'dm' },
+      situation: { ...base, ...linked, kind: inGroup ? 'direct' : 'dm' },
       withImages: imageAttached,
       // The model only searches when the message calls for it. Course slides
       // go to Steeze Smartbot, so no search tool for those.
@@ -542,6 +557,64 @@ async function handleExplain({ msg, chatJid, topic, quoted, imageAttached }) {
   remember(chatJid, 'You', `[explained: ${about.slice(0, 120)}]`, whatsapp.botNumbers());
 }
 
+// --- Reading websites -----------------------------------------------------------
+
+const READ_ERRORS = {
+  bad_link: "that doesn't look like a site i can open. send the full link (https://...) or the site's address",
+  blocked: "i don't open that site",
+  not_found: "that page doesn't exist (404). check the link",
+  refused: "that site won't let me in (it blocks bots or needs a login)",
+  pdf: `that's a pdf, not a web page. ${config.commandPrefix}generate summary notes <link> works for pdfs`,
+  not_page: "that link is a file, not a web page, so i can't read it",
+  download: "couldn't reach that site. it might be down, or the address is wrong",
+};
+
+// What the chat model is told when a link in the conversation won't open.
+const LINK_ERROR_NOTES = {
+  bad_link: 'not a valid link', blocked: 'a site you never open', not_found: 'the page does not exist (404)',
+  refused: 'the site blocks bots or needs a login', pdf: `it's a pdf (they can use ${config.commandPrefix}generate with it)`,
+  not_page: "it's a file, not a page", download: 'the site did not respond',
+};
+
+const CHAT_PAGE_CHARS = 8000; // a page shared in chat; !read gets the full page
+
+/** Open a link shared in chat for the model: { page } or { pageError }. */
+async function linkedPage(link) {
+  const page = await readSite(link);
+  if (page.error) return { pageError: LINK_ERROR_NOTES[page.error] ?? 'it would not open' };
+  return { page: pageForPrompt({ ...page, text: page.text.slice(0, CHAT_PAGE_CHARS) }) };
+}
+
+async function handleRead({ msg, chatJid, target, quotedText }) {
+  void whatsapp.markRead(msg);
+  whatsapp.startTyping(chatJid);
+  const { site, question } = readTarget(target, quotedText);
+  const page = await readSite(site);
+  if (page.error) {
+    await whatsapp.reply(chatJid, READ_ERRORS[page.error] ?? READ_ERRORS.download, { quoted: msg });
+    return;
+  }
+  const result = await readPage({ chatJid, page: pageForPrompt(page), question });
+  if (!result.ok) {
+    await whatsapp.reply(chatJid, FAILURE_LINES[result.reason] ?? "couldn't go through that page right now, try again in a bit", { quoted: msg });
+    return;
+  }
+  for (const [i, part] of result.messages.entries()) {
+    await whatsapp.reply(chatJid, part, { quoted: i === 0 ? msg : undefined, typing: i === 0 });
+  }
+  remember(chatJid, 'You', `[read ${page.url} for them${question ? `: ${question.slice(0, 100)}` : ''}]`, whatsapp.botNumbers());
+}
+
+// --- News -----------------------------------------------------------------------
+
+async function handleNews({ msg, chatJid, arg }) {
+  void whatsapp.markRead(msg);
+  whatsapp.startTyping(chatJid);
+  const text = await newsText(arg);
+  await whatsapp.reply(chatJid, text, { quoted: msg });
+  remember(chatJid, 'You', `[posted ${arg ? `news on ${arg}` : 'the latest headlines'}]`, whatsapp.botNumbers());
+}
+
 // --- Learning the group's style ------------------------------------------------
 
 const reviewing = new Set();
@@ -597,6 +670,7 @@ async function main() {
   await whatsapp.connect();
   startDescriber(describeSticker);
   startAdminServer();
+  startNews();
   // Quiet groups still get a daily style review once enough messages came in.
   setInterval(() => {
     for (const jid of dueGroups()) if (store.groupLearns(jid)) void reviewGroup(jid);

@@ -14,7 +14,7 @@ import { store } from './store.js';
 import { hasImage, isGroupJid, jidDigits, mentionedJids, quotedInfoOf, unwrapMessage } from './util.js';
 
 const PUBLIC = new Set([
-  'help', 'explain', 'generate', 'gen', 'make', 'style', 'learn', 'roast', 'find', 'book', 'spicy', 'flirt', 'optout', 'optin', 'remember', 'lore', 'id', 'whois',
+  'help', 'explain', 'generate', 'gen', 'make', 'style', 'learn', 'roast', 'find', 'book', 'read', 'news', 'spicy', 'flirt', 'optout', 'optin', 'remember', 'lore', 'id', 'whois',
 ]);
 
 /** Commands only admins can run (everyone else is told so). */
@@ -50,6 +50,8 @@ function helpText(isAdmin) {
     `${p()}explain <anything> - proper step-by-step explanation (or reply to a message / picture with it)`,
     `${p()}generate <what> - quiz, notes, slides, flashcards, exam questions or anything else, as pdf / docx / pptx. from a topic, or send/reply to a pdf, slides, doc or picture`,
     `${p()}roast - reply someone's message (or @ them) and i cook them`,
+    `${p()}read <link or site> [question] - i open it and tell you what's there (or reply to a message with a link)`,
+    `${p()}news - latest ghana + world headlines (${p()}news ghana / ${p()}news world / ${p()}news <topic>)`,
     `${p()}find <anything> / ${p()}book <title> - if you like commands`,
     `${p()}remember <thing> - save an inside joke`,
     `${p()}lore - everything i remember about this chat`,
@@ -151,6 +153,18 @@ export function handle({ msg, chatJid, text, isAdmin, senderIds }) {
       if (!config.searchEnabled) return 'web search is off on this bot';
       return { find: { query: cmd.name === 'book' ? `free legal pdf/online copy of the textbook: ${rest}` : rest } };
     }
+
+    case 'read': {
+      const quotedText = quotedInfoOf(msg)?.text ?? '';
+      if (!rest && !/https?:\/\//i.test(quotedText)) {
+        return `read what? ${p()}read <link or site name> [your question], e.g. ${p()}read myjoyonline.com or ${p()}read ug.edu.gh when do admissions close`;
+      }
+      return { read: { target: rest, quotedText } };
+    }
+
+    case 'news':
+      if (!config.news) return 'news is off on this bot';
+      return { news: { arg: rest } };
 
     case 'spicy': {
       const v = onOff(cmd.args[0]);
@@ -299,7 +313,9 @@ export function handle({ msg, chatJid, text, isAdmin, senderIds }) {
           ? `this group: ${store.groupEnabled(chatJid) ? 'on' : 'off'}, chaos ${store.chaos(chatJid)}, roast ${store.roastLevel(chatJid)}, 18+ ${store.groupSpicy(chatJid) ? 'on' : 'off'}, ${loreFor(chatJid).length} memories`
           : '',
         `stickers: ${stickerCounts().described} ready / ${stickerCounts().total} saved`,
-        `link finding: ${config.googleSearch ? 'google search' : config.bookSearch ? 'free book search only' : 'off'}`,
+        `link finding: ${config.googleSearch ? 'google search' : config.bookSearch ? 'free book search' : 'off'}`,
+        `looking things up: ${config.webSearch ? (config.tavilyKey ? 'web + wikipedia + news' : 'wikipedia + news (no TAVILY_API_KEY, so no general web)') : 'off'}`,
+        `news: ${config.news ? 'on' : 'off'}`,
         `nemesis ids configured: ${config.nemesisNumbers.length}`,
       ]
         .filter(Boolean)
