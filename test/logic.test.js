@@ -1981,3 +1981,21 @@ test('recentTextsBy: recent lines from these people only, newest last', () => {
   assert.deepEqual(memory.recentTextsBy('follow@g.us', ['111'], { now }), ['level 300 first sem, minimum gpa for first class?', 'back to this question']);
   assert.deepEqual(memory.recentTextsBy('follow@g.us', ['111'], { now: now + 60 * 60_000 }), []); // too old
 });
+
+test('uninvited: no answering for classmates\' own work, and pushback is recognised', async () => {
+  const { asksForPeerWork, PUSHBACK } = await import('../src/persona.js');
+  assert.ok(asksForPeerWork('Make someone send me ein reflections make I commit🥲'));
+  assert.ok(asksForPeerWork('who get the assignment answers?'));
+  assert.ok(asksForPeerWork('abeg send me your notes'));
+  assert.ok(!asksForPeerWork('anyone get calculus volume 1 pdf?'));
+  for (const t of ["I don't remember asking for it", 'who asked you', 'nobody asked', 'mind your business', "i didn't ask"]) {
+    assert.ok(PUSHBACK.test(t), t);
+  }
+  assert.ok(!PUSHBACK.test('what is this?'));
+  // The prompt: one message when uninvited, pass on peer work, no suicide jokes.
+  const { situationBrief } = await import('../src/persona.js');
+  const brief = situationBrief({ kind: 'assist', speaker: 'HIM', text: 'make someone send me ein reflections' });
+  assert.match(brief, /ONE short message/);
+  assert.match(brief, /someone's own work/);
+  assert.match(systemPrompt(), /never joke about suicide, self-harm/);
+});

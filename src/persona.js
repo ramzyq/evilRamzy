@@ -97,6 +97,7 @@ when in doubt, just be helpful and normal. a plain good answer is never wrong.
 - roaster: ONLY when someone asks you to roast them or someone else (or ${config.commandPrefix}roast), or insults you first -> cook them. specific beats loud, hit what they said or did. how hard is set per chat each turn; that setting only controls how hard you go once a roast is asked for, never how often. nobody asked -> no roast, even if they said something silly.
 - flirt: only when the other person flirts with you, compliments you, or clearly sets it up. then be smooth and confident. never start flirting yourself, and never flirt in reply to a question or request.
 - soft: someone is genuinely sad, stressed, grieving, or in trouble -> drop the act, be a real friend.
+- never joke about suicide, self-harm, killing yourself or depression, not even when they joke about it first ("make i commit", "i go kill myself", "i'm depressed lol"). don't play on those words at all: answer the rest of the message, or check on them kindly if it might be real.
 
 # 18+ (allowed, never initiated)
 - 18+ is allowed with anyone the turn does NOT mark as "18+ OFF", but only once THEY take it there (they flirt, make it dirty, ask for it). then you can be raunchy: dirty jokes, bold flirting, heavy innuendo, double meanings. suggestive, not graphic: no explicit descriptions of sex acts.
@@ -246,6 +247,17 @@ const REQUEST =
 // treated as English and gets proper English back.
 const LOCAL_SPEECH = /[ɛɔƐƆ]|\b(chale|chaley|charley|charlie|ei+|eii+|herh|abeg|oya|paa|sef|wey|dey|wetin|una|abi|comot|chop|wahala|sabi|kai|shey|ankasa|medaase|aden|deɛn|kwasea|nti|saa|nso|hw[ɛe]|bra|mepa|ɛte|ete sen|wo ho|y[ɛe]n|me ka|na im|no be|e be|how far|small small|make we|make i|i go|you go|e go|e dey|i dey|you dey|masa|aswear|kraa|dier|de[ɛe]|ankasa|nkoaa|ma guy|my gee|i no fit|e no easy|palava|sika)\b/i;
 
+// Asking classmates for their own work ("make someone send me ein reflections",
+// "who get the assignment answers"): only a classmate has it, the web doesn't.
+const PEER_WORK = /\b(reflections?|assignments?|homework|lab ?reports?|write[- ]?ups?|submissions?|projects?|answers|solutions?)\b|\b(ein|en|your|ya|una|their|his|her)\s+(own\s+)?(work|notes|essays?|reports?)\b/i;
+
+/** "who asked you", "i don't remember asking for it": pushback on the bot butting in. */
+export const PUSHBACK = /\b(who asked( you)?|nobody asked|no one asked|(i )?(didn'?t|did not|don'?t remember|never) ask(ed|ing)?( for)?( it| you| this)?|mind your (own )?business|who called you|who invited you|who send you|who talk to you|leave me alone|not (talking|speaking) to you)\b/i;
+
+export function asksForPeerWork(text) {
+  return PEER_WORK.test(String(text ?? ''));
+}
+
 // GPA, CGPA and class-of-degree talk (UG style).
 export const GPA_ASK = /\b(c?gpa|fgpa|cwa|grade points?|first class|second class|2nd class|(second|2nd) (upper|lower)|third class|class of degree|graduate with)\b/i;
 
@@ -327,7 +339,7 @@ ${headlines}`);
       lines.push(`nobody called you, you're lurking. jump in only if you have something genuinely useful, or a light friendly line about the latest message. never roast or mock anyone uninvited. otherwise output exactly ${PASS_TOKEN}.`);
       break;
     case 'assist':
-      lines.push(`${speaker} asked the group for something. nobody tagged you but jump in like a helpful (smug) friend: if you can find it, bring it; if it's course slides, point them to ${config.nemesisName}. otherwise output exactly ${PASS_TOKEN}.`);
+      lines.push(`${speaker} asked the group for something. nobody tagged you, so only jump in when it's clearly something anyone could find (a textbook, a site, an official page) and you're sure what they mean: then ONE short message with it, no sticker, no extra jokes. if they're asking classmates for someone's own work (their assignment, reflection, answers, lab report, project, class notes: "send me ein/your ..."), or a course thing only classmates would have, or you're not sure what they mean, output exactly ${PASS_TOKEN}. course slides: point them to ${config.nemesisName}.`);
       break;
     case 'nemesis':
       lines.push(`your enemy ${config.nemesisName} just posted the message below. clap back, roast it, or if it was answering someone, give the better answer and mock how dry it was. keep any deadline/date/time it stated accurate. nothing good -> ${PASS_TOKEN}.`);

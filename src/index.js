@@ -31,7 +31,7 @@ import { toSticker, wantsSticker } from './stickermaker.js';
 import { textToVoice, voiceEnabled, voiceStyleFrom, wantsVoiceReply } from './voice.js';
 import { bubbleGapMs, noticeMs } from './pacing.js';
 import { enforceRetention, flush as flushMemory, recentTextsBy } from './memory.js';
-import { GPA_ASK, introMessage, wantsCourseSlides, wantsLink } from './persona.js';
+import { asksForPeerWork, GPA_ASK, PUSHBACK, introMessage, wantsCourseSlides, wantsLink } from './persona.js';
 import * as library from './library.js';
 import { asksGroup, createPolicy } from './policy.js';
 import { addSticker, markUsed, startDescriber, stickerFile } from './stickers.js';
@@ -70,6 +70,7 @@ const FAILURE_LINES = {
 };
 
 const ASKED_KINDS = ['direct', 'dm', 'roast', 'find'];
+const UNINVITED_KINDS = ['assist', 'buttin'];
 
 const policy = createPolicy();
 const whatsapp = createWhatsApp({ onMessage, onJoinedGroup });
@@ -117,8 +118,13 @@ function gate(ids, speaker, isAdmin) {
  * Send a model result like a person: react, then 1-3 texts, maybe a sticker,
  * then links on their own, then the PDF itself if one was found.
  */
-async function deliver({ chatJid, msg, result, kind, mention }) {
+async function deliver({ chatJid, msg, result: full, kind, mention }) {
   const inGroup = isGroupJid(chatJid);
+  // Nobody asked: one message, no sticker, links but never a whole file.
+  const uninvited = UNINVITED_KINDS.includes(kind);
+  const result = uninvited
+    ? { ...full, bubbles: full.bubbles.slice(0, 1), stickerWant: null, links: (full.links ?? []).map((l) => ({ ...l, pdf: null, noFile: true })) }
+    : full;
   if (result.react) await whatsapp.react(msg, result.react);
 
   // The model asked for a sticker: pick the one that fits the finished reply,
@@ -154,7 +160,7 @@ async function deliver({ chatJid, msg, result, kind, mention }) {
     remember(chatJid, 'You', linkText, whatsapp.botNumbers());
 
     // Found an actual PDF? Send the file itself, not just the link.
-    const pdfLink = result.links.find((l) => l.pdf || looksLikePdf(l.url));
+    const pdfLink = result.links.find((l) => !l.noFile && (l.pdf || looksLikePdf(l.url)));
     if (pdfLink) {
       const pdf = await fetchPdf(pdfLink.pdf || pdfLink.url);
       if (pdf) {
@@ -198,6 +204,36 @@ async function speak({ chatJid, msg, situation, withImages = false, search = fal
     logger.warn({ why: clip.error ?? 'send' }, 'voice reply fell back to text');
   }
   await deliver({ chatJid, msg, result, kind: situation.kind, mention });
+  if (UNINVITED_KINDS.includes(situation.kind)) lastUninvited.set(chatJid, { at: Date.now(), ids: senderIdentifiers(msg) });
+}
+
+// --- Backing off -------------------------------------------------------------------------
+
+const lastUninvited = new Map(); // chat -> { at, ids }: the bot's last uninvited reply, and to whom
+const quietUntil = new Map(); // "chat|person" -> ts: no uninvited replies to them until then
+const PUSHBACK_WINDOW_MS = 10 * 60_000;
+const QUIET_MS = 60 * 60_000;
+const BACK_OFF_LINES = ['my bad 😅', 'ok ok, my bad', 'noted, i go dey my lane 😅', 'sorry, i misread am'];
+
+const quietKey = (chatJid, ids) => `${chatJid}|${ids[0] ?? ''}`;
+const keptQuiet = (chatJid, ids) => (quietUntil.get(quietKey(chatJid, ids)) ?? 0) > Date.now();
+
+/**
+ * Someone pushed back right after the bot jumped in uninvited: say sorry once,
+ * then stay out of their messages for an hour (unless they call it).
+ */
+async function backOff({ msg, chatJid, ids, text, quoted }) {
+  const last = lastUninvited.get(chatJid);
+  if (!last || Date.now() - last.at > PUSHBACK_WINDOW_MS || !PUSHBACK.test(text)) return false;
+  const toThem = ids.some((d) => last.ids.includes(d));
+  const atBot = whatsapp.botNumbers().includes(jidDigits(quoted?.participant ?? ''));
+  if (!toThem && !atBot) return false;
+  lastUninvited.delete(chatJid);
+  quietUntil.set(quietKey(chatJid, ids), Date.now() + QUIET_MS);
+  const line = pick(BACK_OFF_LINES);
+  await whatsapp.reply(chatJid, line, { quoted: msg });
+  remember(chatJid, 'You', line, whatsapp.botNumbers());
+  return true;
 }
 
 async function onMessage(msg) {
@@ -393,6 +429,9 @@ async function onMessage(msg) {
     return;
   }
 
+  // --- "who asked you": the bot butted in and got told off --------------------
+  if (inGroup && text && (await backOff({ msg, chatJid, ids, text, quoted }))) return;
+
   // --- Someone talked to the bot -------------------------------------------
   const direct = !inGroup ? config.dmEnabled : addressesBot(msg, text);
   if (direct) {
@@ -454,7 +493,10 @@ async function onMessage(msg) {
   }
 
   // --- Someone asked the group for something findable -----------------------
-  if (text && wantsLink(text) && asksGroup(text) && policy.assistAllowed(chatJid, chaos)) {
+  // Told off recently: no uninvited replies to this person for a while.
+  if (keptQuiet(chatJid, ids)) return;
+
+  if (text && wantsLink(text) && asksGroup(text) && !asksForPeerWork(text) && policy.assistAllowed(chatJid, chaos)) {
     if (gate(ids, speaker, isAdmin) !== 'ok') return;
     await speak({ chatJid, msg, situation: { ...base, kind: 'assist' }, search: !wantsCourseSlides(text) });
     return;
