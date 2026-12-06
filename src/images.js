@@ -54,7 +54,7 @@ export const PROMPT_SCHEMA = {
   type: 'object',
   properties: {
     allowed: { type: 'boolean' },
-    refusal: { type: 'string', description: 'if not allowed: a short, friendly, lowercase reply saying why, in the language of the request.' },
+    refusal: { type: 'string', description: 'if not allowed: a short, friendly, lowercase reply saying why. plain english unless the request itself was in pidgin or twi.' },
     prompt: { type: 'string', description: 'if allowed: the image prompt, in english.' },
   },
   required: ['allowed'],
