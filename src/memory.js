@@ -80,12 +80,12 @@ function chat(jid) {
 
 // --- Transcript -------------------------------------------------------------
 
-export function remember(chatJid, who, text, ids = [], id = '') {
+export function remember(chatJid, who, text, ids = [], id = '', jid = '') {
   if (!text) return;
   const c = chat(chatJid);
   const now = Date.now();
   c.transcript = c.transcript.filter((l) => now - l.at < TRANSCRIPT_TTL_MS);
-  c.transcript.push({ who, ids, text: truncate(String(text).replace(/\s+/g, ' '), LINE_MAX_CHARS), at: now, ...(id ? { id } : {}) });
+  c.transcript.push({ who, ids, text: truncate(String(text).replace(/\s+/g, ' '), LINE_MAX_CHARS), at: now, ...(id ? { id } : {}), ...(jid ? { jid } : {}) });
   c.transcript = c.transcript.slice(-TRANSCRIPT_MAX);
   scheduleSave();
 }
@@ -125,6 +125,15 @@ export function recentTextsBy(chatJid, ids, { limit = 4, withinMs = 15 * 60_000,
     .filter((l) => l.ids.some((d) => ids.includes(d)) && now - (l.at ?? 0) <= withinMs)
     .slice(-limit)
     .map((l) => l.text);
+}
+
+/** People in this chat's recent memory: [{ name, jid }], newest name per person. */
+export function peopleIn(chatJid) {
+  const byJid = new Map();
+  for (const l of db.chats[chatJid]?.transcript ?? []) {
+    if (l.jid && l.who && l.who !== 'You') byJid.set(l.jid, l.who);
+  }
+  return [...byJid].map(([jid, name]) => ({ name, jid }));
 }
 
 export function nameFor(chatJid, digits) {

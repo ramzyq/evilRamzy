@@ -33,6 +33,7 @@ import { bubbleGapMs, noticeMs } from './pacing.js';
 import { editLine, enforceRetention, flush as flushMemory, recentTextsBy } from './memory.js';
 import { asksForPeerWork, GPA_ASK, PUSHBACK, introMessage, wantsCourseSlides, wantsLink } from './persona.js';
 import * as library from './library.js';
+import { linkMentions } from './mentions.js';
 import { asksGroup, createPolicy } from './policy.js';
 import { addSticker, markUsed, startDescriber, stickerFile } from './stickers.js';
 import { store } from './store.js';
@@ -138,10 +139,13 @@ async function deliver({ chatJid, msg, result: full, kind, mention, quote = fals
   // People quote-reply in busy groups, rarely in DMs.
   const quoteFirst = quote || kind === 'roast' || (inGroup ? Math.random() < 0.6 : Math.random() < 0.1);
   for (const [i, bubble] of result.bubbles.entries()) {
-    const text = i === 0 && mention ? `@${mention.digits} ${bubble}` : bubble;
+    // "@Tymer" written by the model becomes a real tag.
+    const tagged = inGroup ? linkMentions(chatJid, bubble) : { text: bubble, mentions: [] };
+    const text = i === 0 && mention ? `@${mention.digits} ${tagged.text}` : tagged.text;
+    const mentions = [...(i === 0 && mention ? [mention.jid] : []), ...tagged.mentions.filter((j) => j !== mention?.jid)];
     await whatsapp.reply(chatJid, text, {
       quoted: i === 0 && quoteFirst ? msg : undefined,
-      mentions: i === 0 && mention ? [mention.jid] : undefined,
+      mentions: mentions.length ? mentions : undefined,
     });
     remember(chatJid, 'You', bubble, whatsapp.botNumbers());
     if (i < result.bubbles.length - 1) await sleep(bubbleGapMs());
@@ -356,7 +360,7 @@ async function onMessage(msg) {
   const asLine = visual
     ? `[sent ${visual === 'sticker' ? 'a sticker' : 'an image'}]${text ? ` ${text}` : ''}`
     : ownAudio ? `[sent a voice note]${text ? ` ${text}` : ''}` : text;
-  remember(chatJid, speaker, asLine, ids, msg.key?.id);
+  remember(chatJid, speaker, asLine, ids, msg.key?.id, inGroup && !nemesis ? senderJid(msg).replace(/:\d+@/, '@') : '');
 
   // --- A quiz is running: is this an answer? ----------------------------------
   const quiz = inGroup && !nemesis && text ? quizzes.get(chatJid) : null;

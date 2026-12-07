@@ -2062,3 +2062,18 @@ test('lessons: a correction is learned once, used in every chat, and admins can 
   assert.match(prompt, /masa, chale, charley, boss, sharp, ei\) is NOT twi/);
   assert.match(prompt, /never describe yourself in machine terms/);
 });
+
+test('tags: "@name" from the bot becomes a real WhatsApp tag', async () => {
+  const { linkMentions } = await import('../src/mentions.js');
+  memory.remember('tags@g.us', 'Tymer', 'yo', ['71121034592271'], 'T1', '71121034592271@lid');
+  memory.remember('tags@g.us', 'Apedo G.', 'hmm', ['555666777888'], 'T2', '555666777888@lid');
+  memory.remember('tags@g.us', 'You', 'sup', ['1'], '', '');
+  assert.deepEqual(memory.peopleIn('tags@g.us').map((p) => p.name).sort(), ['Apedo G.', 'Tymer']);
+
+  assert.deepEqual(linkMentions('tags@g.us', '@Tymer you dey lie'), { text: '@71121034592271 you dey lie', mentions: ['71121034592271@lid'] });
+  assert.equal(linkMentions('tags@g.us', "abeg @tymer's fit, @Apedo G. see").text, "abeg @71121034592271's fit, @555666777888 see");
+  assert.equal(linkMentions('tags@g.us', 'abeg @tymer, come').text, 'abeg @71121034592271, come');
+  assert.deepEqual(linkMentions('tags@g.us', '@Kwame who?'), { text: '@Kwame who?', mentions: [] }); // not in the chat
+  assert.deepEqual(linkMentions('tags@g.us', 'mail me at a@b.com').mentions, []);
+  assert.match(systemPrompt(), /it becomes a real tag that notifies them/);
+});
