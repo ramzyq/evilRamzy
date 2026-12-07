@@ -14,7 +14,7 @@ import { logger } from '../logger.js';
 import { store } from '../store.js';
 
 const GENERATE_TIMEOUT_MS = 120_000;
-const MAX_OUTPUT_TOKENS = 14_000;
+const MAX_OUTPUT_TOKENS = 24_000;
 const LETTERS = 'ABCDEFGHIJ';
 
 /** Block types the renderers understand. */
@@ -141,7 +141,29 @@ function kindInstructions(kind, count) {
   }
 }
 
-export function generationPrompt({ kind, count, ask, format, hasSource, sourceLabel = '' }) {
+/**
+ * "weeks 1-5", "week 1 to 5", "wk 3", "weeks 2, 3 and 4" -> { from, to } or
+ * null. Course outlines and schedules are organised by week.
+ */
+export function parseWeeks(text) {
+  const t = String(text ?? '').toLowerCase();
+  const range = t.match(/\b(?:weeks?|wks?)\s*(\d{1,2})\s*(?:-|–|to|through|till|until)\s*(?:weeks?\s*|wks?\s*)?(\d{1,2})\b/);
+  if (range) {
+    const [a, b] = [Number(range[1]), Number(range[2])].sort((x, y) => x - y);
+    return a >= 1 && b <= 52 ? { from: a, to: b } : null;
+  }
+  const list = t.match(/\b(?:weeks?|wks?)\s*((?:\d{1,2}\s*(?:,|and|&)\s*)+\d{1,2})\b/);
+  if (list) {
+    const nums = list[1].match(/\d{1,2}/g).map(Number);
+    return { from: Math.min(...nums), to: Math.max(...nums) };
+  }
+  const one = t.match(/\b(?:weeks?|wks?)\s*(\d{1,2})\b/);
+  return one ? { from: Number(one[1]), to: Number(one[1]) } : null;
+}
+
+export function generationPrompt({ kind, count, ask, format, hasSource, sourceLabel = '', unitsPicked = false }) {
+  const weeks = parseWeeks(ask);
+  const weekText = weeks ? (weeks.from === weeks.to ? `week ${weeks.from}` : `weeks ${weeks.from} to ${weeks.to}`) : '';
   return [
     'you create study material for university students in ghana. be accurate.',
     hasSource
@@ -149,9 +171,16 @@ export function generationPrompt({ kind, count, ask, format, hasSource, sourceLa
         `SOURCE: the attached material${sourceLabel ? ` ("${sourceLabel}")` : ''} is the ONLY subject matter.`,
         'every question / note / slide / card MUST come from it and be answerable from it: use its topics, terms, definitions and examples.',
         'do NOT add general-knowledge material on other subjects. "this book", "these slides", "the document" in the request all mean the attached material.',
-        'cover its main ideas across the whole source, not just the first part.',
+        'IF THE SOURCE IS A COURSE OUTLINE, SYLLABUS OR SCHEDULE (it lists topics per week/unit rather than teaching them): the subject matter is the TOPICS it lists. write real questions/notes on those topics, at university level, from your own knowledge of them, staying strictly inside the listed topics and their content summaries. never ask about the outline itself: not grading, policies, attendance, dates, lecturers, labs, nor which week covers what. never mention week numbers, labs or "the course" in a question; test the subject knowledge itself, as a real lecturer exam would (e.g. what a command does, what code outputs, which status code or method fits, why something is used).',
+        unitsPicked
+          ? 'SCOPE: the attached files are already exactly the weeks/lectures asked for. use all of them, spread roughly evenly across the files.'
+          : weeks
+          ? `SCOPE: ONLY ${weekText}. find where the source says what each week covers (a weekly schedule / outline table) and use ONLY the topics of ${weekText}. nothing from any other week. every week in that range must be represented, spread roughly evenly; if the request also names a topic, give it extra weight but still cover the other weeks in the range.`
+          : 'cover its main ideas across the whole source (or the part the request names), not just the first part.',
       ].join('\n')
-      : 'there is no source file: use your own knowledge of the topic at university level.',
+      : weeks
+        ? `there is no source file: use your own knowledge at university level, for what a course would usually cover in ${weekText} of the subject in the request.`
+        : 'there is no source file: use your own knowledge of the topic at university level.',
     `the result will be delivered as a ${String(format).toUpperCase()} file.`,
     kindInstructions(kind, count),
     'write in clear english (unless the request asks for another language). plain text in every field: no markdown symbols like ** or #.',

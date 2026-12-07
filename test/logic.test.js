@@ -995,7 +995,8 @@ test('generator: strict per-kind output -> answer key built from the questions; 
     assert.equal(file.fileName, `TCP-vs-UDP.${fmt}`);
   }
   assert.equal(cleanDocument({}).title, 'Study material');
-  assert.ok(tokenBudget('quiz', 100) <= 14000);
+  assert.ok(tokenBudget('quiz', 100) <= 24000);
+  assert.ok(tokenBudget('quiz', 50) > 1200 + 50 * 250); // 50 mcqs fit
 });
 
 test('!generate command: needs a request or a file; examples otherwise', () => {
@@ -2076,4 +2077,44 @@ test('tags: "@name" from the bot becomes a real WhatsApp tag', async () => {
   assert.deepEqual(linkMentions('tags@g.us', '@Kwame who?'), { text: '@Kwame who?', mentions: [] }); // not in the chat
   assert.deepEqual(linkMentions('tags@g.us', 'mail me at a@b.com').mentions, []);
   assert.match(systemPrompt(), /it becomes a real tag that notifies them/);
+});
+
+test('generate: "weeks 1-5" scopes to those weeks of an outline; "multiple choice exam" is mcqs', async () => {
+  const { parseWeeks, generationPrompt } = await import('../src/generator/generate.js');
+  const { parseRequest } = await import('../src/generator/request.js');
+  assert.deepEqual(parseWeeks('exam on javascript (weeks 1-5) as pdf'), { from: 1, to: 5 });
+  assert.deepEqual(parseWeeks('wk 1 to wk 4'), { from: 1, to: 4 });
+  assert.deepEqual(parseWeeks('weeks 2, 3 and 4'), { from: 2, to: 4 });
+  assert.deepEqual(parseWeeks('week 3 notes'), { from: 3, to: 3 });
+  assert.equal(parseWeeks('a 5 weeks study plan'), null);
+  const p = generationPrompt({ kind: 'quiz', count: 30, ask: 'mcqs (weeks 1-5)', format: 'pdf', hasSource: true });
+  assert.match(p, /SCOPE: ONLY weeks 1 to 5/);
+  assert.match(p, /COURSE OUTLINE/);
+  assert.match(p, /nor which week covers what/);
+  assert.equal(parseRequest('30-question multiple choice exam on javascript (weeks 1-5) as pdf').kind, 'quiz');
+  assert.equal(parseRequest('mcq mock exam').kind, 'quiz');
+  assert.equal(parseRequest('20 essay questions').kind, 'exam');
+});
+
+test('generate: drive folder links are listed, and the asked-for weeks/lectures picked', async () => {
+  const f = await import('../src/generator/folder.js');
+  assert.equal(f.folderIdOf('https://drive.google.com/drive/folders/1AbC_d-9?usp=sharing'), '1AbC_d-9');
+  assert.equal(f.folderIdOf('https://drive.google.com/file/d/1AbC/view'), null);
+  const html = '<div class="flip-entry" id="entry-1"><a href="https://drive.google.com/drive/folders/F1"><div class="flip-entry-title">Week 2</div></a></div>'
+    + '<div class="flip-entry" id="entry-2"><a href="https://drive.google.com/file/d/A1/view?usp=drive_web"><div class="flip-entry-title">Intro &amp; HTTP.pdf</div></a></div>';
+  assert.deepEqual(f.parseFolderPage(html).map((e) => [e.id, e.name, e.folder]), [['F1', 'Week 2', true], ['A1', 'Intro & HTTP.pdf', false]]);
+
+  assert.deepEqual(f.requestedUnits('50 mcqs on weeks 1-5'), { word: 'week', from: 1, to: 5 });
+  assert.deepEqual(f.requestedUnits('weeks 2, 3 and 4'), { word: 'week', from: 2, to: 4 });
+  assert.deepEqual(f.requestedUnits('lectures 2 to 4 quiz'), { word: 'lecture', from: 2, to: 4 });
+  assert.equal(f.requestedUnits('summary notes'), null);
+
+  const files = ['Week 1 - Intro.pdf', 'Week 2/Git.pptx', 'week10.pdf', 'W5 slides.pdf', 'Course outline.pdf'].map((path) => ({ path }));
+  assert.deepEqual(f.pickFiles(files, 'weeks 1-5').files.map((x) => x.path), ['Week 1 - Intro.pdf', 'Week 2/Git.pptx', 'W5 slides.pdf']);
+  const lectures = ['Lecture 1/a.pdf', 'Lecture 2/b.pdf', 'Lecture 10/c.pdf'].map((path) => ({ path }));
+  assert.deepEqual(f.pickFiles(lectures, 'weeks 1-2').files.map((x) => x.path), ['Lecture 1/a.pdf', 'Lecture 2/b.pdf']); // no week names: lectures
+  assert.equal(f.pickFiles(files, 'summary notes').picked, false);
+
+  const { generationPrompt } = await import('../src/generator/generate.js');
+  assert.match(generationPrompt({ kind: 'quiz', count: 10, ask: 'weeks 1-5', format: 'pdf', hasSource: true, unitsPicked: true }), /already exactly the weeks\/lectures asked for/);
 });

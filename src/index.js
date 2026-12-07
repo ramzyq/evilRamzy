@@ -14,6 +14,7 @@ import { fetchPdf, looksLikePdf } from './files.js';
 import { startAdminServer } from './admin.js';
 import { extractSource } from './generator/extract.js';
 import { fetchLinkedSource, findLink } from './generator/fetchSource.js';
+import { folderIdOf, folderSource } from './generator/folder.js';
 import { MAX_PAGES_WITHOUT_RANGE, MAX_RANGE_PAGES, parsePages, pdfPageCount, slicePdf, withoutPages } from './generator/pages.js';
 import { chapterRange, chapterStarts, parseChapters, withoutChapters } from './generator/chapters.js';
 import { generateDocument } from './generator/generate.js';
@@ -619,6 +620,8 @@ const MAX_SOURCE_BYTES = 60 * 1024 * 1024; // whole textbooks; cut to a page ran
 const GENERATE_ERRORS = {
   too_big: 'too big for me in one go. for a pdf, ask for a page range (e.g. "pages 40-90"); otherwise send a smaller file',
   folder: "that's a folder link. open the file itself in drive, copy its link (share → copy link) and send that",
+  empty_folder: "that folder is empty, or nothing in it matches what you asked for",
+  folder_unreadable: "couldn't read any file in that folder. they need to be pdf, pptx, docx or text, shared as \"anyone with the link\"",
   not_public: "i can't open that link. make sure it's the file itself and it's shared as \"anyone with the link\"",
   bad_link: "that link doesn't work for me, send a normal public link to the file",
   blocked_site: "i don't pull from that site",
@@ -688,7 +691,19 @@ async function handleGenerate({ msg, chatJid, ask, imageAttached, userKey }) {
     let sourceLabel = '';
     let file = await whatsapp.downloadDocument(msg, MAX_SOURCE_BYTES);
     if (file?.error) return void (await fail(file.error));
-    if (!file && link) {
+    let folder = null;
+    let unitsPicked = false;
+    if (!file && link && folderIdOf(link)) {
+      // A Drive folder: open every file in it (or the weeks/lectures asked for).
+      whatsapp.startTyping(chatJid);
+      folder = await folderSource(link, ask, MAX_SOURCE_BYTES);
+      if (folder.error) return void (await fail(folder.error));
+      sourceParts = folder.parts;
+      sourceLabel = folder.label;
+      unitsPicked = folder.picked;
+      if (folder.skipped.length) sourceLabel += ` (couldn't read ${folder.skipped.length})`;
+    }
+    if (!file && link && !folder) {
       file = await fetchLinkedSource(link, MAX_SOURCE_BYTES);
       if (file.error) return void (await fail(file.error === 'download' ? 'link_download' : file.error === 'blocked' ? 'blocked_site' : file.error));
     }
@@ -740,19 +755,19 @@ async function handleGenerate({ msg, chatJid, ask, imageAttached, userKey }) {
       if (src.error) return void (await fail(src.error));
       sourceParts = src.parts;
       sourceLabel = src.label;
-    } else if (imageAttached) {
+    } else if (imageAttached && !folder) {
       const images = await whatsapp.extractImages(msg);
       sourceParts = images.map((img) => ({ inlineData: { mimeType: img.mimeType, data: img.base64 } }));
       if (sourceParts.length) sourceLabel = 'your picture';
     }
 
-    const request = parseRequest(ask || (sourceParts.length ? 'summary notes' : ''));
+    const request = { ...parseRequest(ask || (sourceParts.length ? 'summary notes' : '')), unitsPicked };
     if (!sourceParts.length && !ask) return void (await fail('unsupported'));
     logger.info({ kind: request.kind, format: request.format, count: request.count, source: sourceLabel || 'topic' }, 'generating');
 
     await whatsapp.reply(
       chatJid,
-      `on it: ${KIND_NAMES[request.kind]} as ${request.format}${sourceLabel ? ` from ${sourceLabel}` : ''}. give me a minute ⏳`,
+      `on it: ${request.count && ['quiz', 'exam'].includes(request.kind) ? `${request.count}-question ` : ''}${KIND_NAMES[request.kind]} as ${request.format}${sourceLabel ? ` from ${sourceLabel}` : ''}. give me a minute ⏳`,
       { quoted: msg, typing: false },
     );
     whatsapp.startTyping(chatJid);

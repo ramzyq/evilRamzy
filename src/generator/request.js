@@ -34,7 +34,10 @@ function formatOf(word) {
 export function parseRequest(text) {
   const ask = String(text ?? '').trim();
 
-  const kind = KINDS.find(([, re]) => re.test(ask))?.[0] ?? 'custom';
+  // "multiple choice exam" / "mcq mock" is a quiz with options, not a written exam.
+  const kind = /\b(mcqs?|multiple[- ]choice|objectives?)\b/i.test(ask)
+    ? 'quiz'
+    : KINDS.find(([, re]) => re.test(ask))?.[0] ?? 'custom';
 
   // Words like "these slides" / "this pdf" usually describe the SOURCE, so
   // only an explicit "as/in X" (or the file-type words docx/pptx) picks the
