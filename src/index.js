@@ -12,7 +12,7 @@ import { due, dueGroups, observe, review } from './learning.js';
 import * as commands from './commands.js';
 import { fetchPdf, looksLikePdf } from './files.js';
 import { startAdminServer } from './admin.js';
-import { extractSource } from './generator/extract.js';
+import { extractSource, MAX_INLINE_BYTES } from './generator/extract.js';
 import { fetchLinkedSource, findLink } from './generator/fetchSource.js';
 import { folderIdOf, folderSource } from './generator/folder.js';
 import { MAX_PAGES_WITHOUT_RANGE, MAX_RANGE_PAGES, parsePages, pdfPageCount, slicePdf, withoutPages } from './generator/pages.js';
@@ -305,6 +305,7 @@ async function onMessage(msg) {
   const quoted = quotedInfoOf(msg);
   const imageAttached = hasImage(msg) || Boolean(quoted?.hasImage);
   const ownAudio = hasAudio(msg);
+  const ownDoc = unwrapMessage(msg.message)?.documentMessage ?? null;
 
   const ids = senderIdentifiers(msg);
   const inGroup = isGroupJid(chatJid);
@@ -355,12 +356,14 @@ async function onMessage(msg) {
   if (inGroup && !store.isMuted(ids)) collectLibraryFile({ msg, chatJid, speaker, ids, text });
   if (inGroup && text) lastTextBy.set(`${chatJid}|${ids[0] ?? speaker}`, { text, at: Date.now() });
 
-  if (!text && !imageAttached && !ownAudio) return;
+  // A file with no caption only matters in a DM (in groups it goes to the library).
+  if (!text && !imageAttached && !ownAudio && !(ownDoc && !inGroup)) return;
 
   const visual = visualKind(msg); // 'image' | 'sticker' | null
   const asLine = visual
     ? `[sent ${visual === 'sticker' ? 'a sticker' : 'an image'}]${text ? ` ${text}` : ''}`
-    : ownAudio ? `[sent a voice note]${text ? ` ${text}` : ''}` : text;
+    : ownAudio ? `[sent a voice note]${text ? ` ${text}` : ''}`
+      : ownDoc ? `[sent a file: ${ownDoc.fileName || ownDoc.title || 'document'}]${text ? ` ${text}` : ''}` : text;
   remember(chatJid, speaker, asLine, ids, msg.key?.id, inGroup && !nemesis ? senderJid(msg).replace(/:\d+@/, '@') : '');
 
   // --- A quiz is running: is this an answer? ----------------------------------
@@ -534,6 +537,10 @@ async function onMessage(msg) {
     const media = ownAudio || quoted?.hasAudio ? await voiceMedia(msg, chatJid) : [];
     if (media === null) return;
     const voice = media.length ? (ownAudio ? 'own' : 'quoted') : null;
+    // A file sent to the bot (or replied to), or one sent in this DM a moment ago.
+    const doc = ownDoc || quoted?.unwrapped?.documentMessage || !inGroup
+      ? await documentFor(msg, `${chatJid}|${ids[0] ?? speaker}`, !inGroup)
+      : null;
     const songHunt = SONG_ASK.test(text);
     const live = text ? await liveForPrompt(text) : '';
     // Answer out loud when asked to, or when they sent a voice note (VOICE_BACK).
@@ -541,9 +548,13 @@ async function onMessage(msg) {
     await speak({
       chatJid,
       msg,
-      situation: { ...base, ...linked, kind: inGroup ? 'direct' : 'dm', voice, songHunt, live, voiceReply, gpaAsk: gpaTalk(chatJid, text, quoted, ids) },
+      situation: {
+        ...base, ...linked, kind: inGroup ? 'direct' : 'dm', voice, songHunt, live, voiceReply,
+        gpaAsk: gpaTalk(chatJid, text, quoted, ids) || TRANSCRIPT_FILE.test(doc?.name ?? ''),
+        file: doc ? { name: doc.name, fresh: Boolean(doc.fresh), unreadable: Boolean(doc.unreadable) } : null,
+      },
       withImages: imageAttached,
-      media,
+      media: [...media, ...(doc?.media ?? [])],
       // The model only searches when the message calls for it. Course slides
       // go to Steeze Smartbot, so no search tool for those.
       search: !wantsCourseSlides(text),
@@ -667,6 +678,33 @@ function hasPending(userKey, chatJid) {
  * the topic), cut big PDFs to the pages / chapters asked for, generate
  * structured content, render it as pdf / docx / pptx and send it back.
  */
+// --- Files sent to the bot --------------------------------------------------
+// A PDF / Word / PowerPoint / text file sent to the bot is read with the
+// message (a transcript, an assignment brief...). In a DM the last file stays
+// attached for follow-ups for a few minutes, in memory only.
+const lastDocBy = new Map(); // `${chat}|${person}` -> { media, name, at }
+const DOC_FOLLOWUP_MS = 15 * 60 * 1000;
+const TRANSCRIPT_FILE = /transcript|result|grade|gpa|slip/i;
+
+async function documentFor(msg, key, followUps) {
+  const file = await whatsapp.downloadDocument(msg, MAX_INLINE_BYTES);
+  if (file && !file.error) {
+    const src = await extractSource(file);
+    if (src.error) return { media: [], name: file.fileName, unreadable: true, fresh: true };
+    const media = src.parts.map((p) => (p.inlineData
+      ? { mimeType: p.inlineData.mimeType, base64: p.inlineData.data }
+      : { mimeType: 'text/plain', base64: Buffer.from(p.text, 'utf8').toString('base64') }));
+    const doc = { media, name: file.fileName, at: Date.now() };
+    if (followUps) lastDocBy.set(key, doc);
+    return { ...doc, fresh: true };
+  }
+  if (file?.error === 'too_big') return { media: [], name: 'that file', unreadable: true, fresh: true };
+  const kept = followUps ? lastDocBy.get(key) : null;
+  if (kept && Date.now() - kept.at < DOC_FOLLOWUP_MS) return kept;
+  if (kept) lastDocBy.delete(key);
+  return null;
+}
+
 async function handleGenerate({ msg, chatJid, ask, imageAttached, userKey }) {
   if (generating.has(userKey)) {
     await whatsapp.reply(chatJid, GENERATE_ERRORS.busy, { quoted: msg, typing: false });

@@ -155,6 +155,39 @@ export function gradeMix(r, n = 6) {
   ];
 }
 
+/**
+ * With this semester's real credit hours: how far below straight A's they
+ * can go and still average `r`. Returns lines of text, or [] if not useful.
+ */
+export function creditPlan(r, credits) {
+  const cs = (credits ?? []).map(Number).filter((c) => c > 0 && c <= 12);
+  if (!cs.length || !(r > 0) || r > 4 + 1e-9) return [];
+  const total = cs.reduce((a, b) => a + b, 0);
+  const need = r * total;
+  const slack = 4 * total - need; // grade points they can lose from straight A's
+  const big = Math.max(...cs);
+  const small = Math.min(...cs);
+  const nBig = cs.filter((c) => c === big).length;
+  const lines = [`this semester: ${cs.length} courses, ${total} credits. averaging ${fmt(r)} means at least ${fmt(Math.ceil(need * 100 - 1e-9) / 100)} grade points out of a possible ${fmt(4 * total)}, so they can drop ${fmt(Math.max(0, slack))} points below straight A's.`];
+  if (slack < 0.5 * small - 1e-9) {
+    lines.push("that means an A in every single course; not even one B+.");
+    return lines;
+  }
+  const bPlus = Math.min(nBig, Math.floor((slack + 1e-9) / (0.5 * big)));
+  const bOnly = Math.min(nBig, Math.floor((slack + 1e-9) / (1 * big)));
+  const parts = [];
+  if (bPlus) parts.push(`A in everything except at most ${bPlus} of the ${big}-credit courses at B+`);
+  if (bOnly) parts.push(`or at most ${bOnly} of them at B`);
+  if (!bPlus) parts.push(`A in every ${big}-credit course (even one B+ there is too much)`);
+  lines.push(parts.join(', ') + '.');
+  if (small < big) {
+    const lowest = [...GRADES].filter((g) => g.gp >= 1).sort((a, b) => a.gp - b.gp)
+      .find((g) => (4 - g.gp) * small <= slack + 1e-9);
+    if (lowest) lines.push(`the ${small}-credit course matters least: on its own it could go as low as ${lowest.letter}, but every point lost there comes out of the same allowance.`);
+  }
+  return lines;
+}
+
 const mixText = (mix) => mix.map((m) => `${m.count} ${m.letter}${m.count > 1 ? "'s" : ''}`).join(' + ');
 
 function normLevel(v) {
@@ -202,7 +235,7 @@ function doneSemesters({ levelGpas = [], cgpa, through }) {
  * target (class name or number) and coursesPerSemester. Returns
  * { ok, text, fgpaSoFar, required? } or { ok: false, text }.
  */
-export function plan({ levelGpas = [], cgpa, through, target, coursesPerSemester = 6 } = {}) {
+export function plan({ levelGpas = [], cgpa, through, target, coursesPerSemester = 6, credits = [] } = {}) {
   const done = doneSemesters({ levelGpas, cgpa, through });
   if (!done.size) {
     return { ok: false, text: 'need their numbers: either each level\'s GPA (e.g. level 100 3.4, level 200 3.1), or their CGPA and the level/semester they\'ve finished up to.' };
@@ -220,7 +253,7 @@ export function plan({ levelGpas = [], cgpa, through, target, coursesPerSemester
   }
   const soFar = doneSum / doneW;
   const leftW = TOTAL_WEIGHT - doneW;
-  const n = Math.max(3, Math.min(9, Math.round(Number(coursesPerSemester) || 6)));
+  const n = Math.max(3, Math.min(9, Math.round(Number(credits?.length || coursesPerSemester) || 6)));
   const lines = [];
   const doneNames = [...new Set(SEMESTERS.filter((s) => done.has(`${s.level}-${s.semester}`)).map((s) => s.level))];
   lines.push(`weighted gpa so far (UG FGPA rule, levels 100:200:300:400 = 1:1:2:2): ${fmt(soFar)}, ${classFor(soFar)} territory.`);
@@ -238,16 +271,17 @@ export function plan({ levelGpas = [], cgpa, through, target, coursesPerSemester
   const targets = wanted ? [wanted] : CLASSES.map((c) => ({ name: c.name, min: c.min }));
   const label = (t) => (t.number ? t.name : `${t.name} (${fmt(t.min)})`);
   let required;
+  let exact;
   for (const t of targets) {
     const r = (t.min * TOTAL_WEIGHT - doneSum) / leftW;
-    if (wanted) required = round2(r);
+    if (wanted) { required = round2(r); exact = r; }
     if (r > 4 + 1e-9) {
       const best = (doneSum + 4 * leftW) / TOTAL_WEIGHT;
       lines.push(`${label(t)}: out of reach. even straight A's (4.0) every semester from here ends at ${fmt(best)} = ${classFor(best)}.`);
     } else if (r <= 1 + 1e-9) {
       lines.push(`${label(t)}: basically secured; ${r <= 0 ? 'even' : 'just'} passing every course (D or better) keeps it. don't fail anything though, resits drag the weighted average down.`);
     } else {
-      lines.push(`${label(t)}: needs a gpa of at least ${fmt(Math.ceil(r * 100 - 1e-9) / 100)} every remaining semester, e.g. ${mixText(gradeMix(r, n))} out of ${n} equal-credit courses.`);
+      lines.push(`${label(t)}: needs a gpa of at least ${fmt(Math.ceil(r * 100 - 1e-9) / 100)} every remaining semester${credits?.length && wanted ? '.' : `, e.g. ${mixText(gradeMix(r, n))} out of ${n} equal-credit courses.`}`);
     }
   }
   if (wanted && required > 1 && required <= 4) {
@@ -257,6 +291,7 @@ export function plan({ levelGpas = [], cgpa, through, target, coursesPerSemester
       lines.push('level 300 and 400 semesters count double, so the same marks there move the FGPA twice as much as level 100/200 ones.');
     }
   }
+  if (wanted && required > 1 && required <= 4) lines.push(...creditPlan(Math.ceil(exact * 100 - 1e-9) / 100, credits));
   lines.push('assumes equal credits per semester and no resits (UG averages a repeated course with the failed attempt).');
   return { ok: true, text: lines.join('\n'), fgpaSoFar: round2(soFar), required };
 }
@@ -328,6 +363,29 @@ export const GPA_TOOL = {
           required: ['grade'],
         },
       },
+      semesters: {
+        type: 'array',
+        description: "a transcript: every finished semester with each course's grade and credit hours. the calculator works out each semester's GPA and the weighted FGPA itself. use this whenever you have a transcript or results slip",
+        items: {
+          type: 'object',
+          properties: {
+            level: { type: 'number', description: '100, 200, 300 or 400' },
+            semester: { type: 'number', description: '1 or 2' },
+            courses: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  grade: { type: 'string', description: 'letter grade or mark out of 100' },
+                  credits: { type: 'number', description: 'credit hours as printed' },
+                },
+                required: ['grade'],
+              },
+            },
+          },
+          required: ['level', 'semester', 'courses'],
+        },
+      },
       level_gpas: {
         type: 'array',
         description: 'GPAs they gave for whole levels or single semesters',
@@ -346,6 +404,7 @@ export const GPA_TOOL = {
       done_semester: { type: 'number', description: '1 if only the first semester of done_level is finished, 2 or leave out if the whole level is' },
       target: { type: 'string', description: "the class they want: 'first class', 'second upper', 'second lower', 'third', 'pass', or a number like 3.6. leave out to show every class" },
       courses_per_semester: { type: 'number', description: 'how many courses they take a semester, if they said (default 6)' },
+      this_semester_credits: { type: 'array', items: { type: 'number' }, description: "credit hours of each course they're taking this semester, ONLY if they told you (e.g. 6 courses of 3 and 1 of 1 -> [3,3,3,3,3,3,1]). gives the exact grades they need this semester. never ask for it" },
     },
   },
 };
@@ -369,13 +428,23 @@ export function gpaTool(args = {}) {
       .filter((e) => normLevel(e.level) && Number(e.gpa) >= 0 && Number(e.gpa) <= 4)
       .map((e) => ({ level: normLevel(e.level), semester: normSemester(e.semester), gpa: Number(e.gpa) }))
     : [];
+  // A transcript: each semester's GPA from its courses, then the plan uses those.
+  for (const sem of Array.isArray(args.semesters) ? args.semesters : []) {
+    const level = normLevel(sem.level);
+    const semester = normSemester(sem.semester);
+    if (!level || !semester || !Array.isArray(sem.courses) || !sem.courses.length) continue;
+    const g = semesterGpa(sem.courses);
+    if (g.gpa === null) continue;
+    out.push(`L${level} sem ${semester}: gpa ${fmt(g.gpa)} (${round2(g.points)} points / ${g.credits} credits)${g.bad.length ? `, skipped unreadable: ${g.bad.join(', ')}` : ''}.`);
+    levelGpas.push({ level, semester, gpa: g.gpa });
+  }
   const cgpa = args.cgpa !== null && args.cgpa !== undefined && Number(args.cgpa) >= 0 && Number(args.cgpa) <= 4 ? Number(args.cgpa) : undefined;
   const through = normLevel(args.done_level) ? { level: normLevel(args.done_level), semester: normSemester(args.done_semester) } : null;
 
   const wantsPlan = levelGpas.length || cgpa !== undefined || through || args.target || !out.length;
   if (wantsPlan) {
     if (levelGpas.length || (cgpa !== undefined && through)) {
-      out.push(plan({ levelGpas, cgpa, through, target: args.target, coursesPerSemester: args.courses_per_semester }).text);
+      out.push(plan({ levelGpas, cgpa, through, target: args.target, coursesPerSemester: args.courses_per_semester, credits: args.this_semester_credits }).text);
     } else if (through) {
       out.push(minimumNow({ through, target: args.target }));
     } else if (cgpa !== undefined) {

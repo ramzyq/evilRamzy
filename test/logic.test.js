@@ -2118,3 +2118,37 @@ test('generate: drive folder links are listed, and the asked-for weeks/lectures 
   const { generationPrompt } = await import('../src/generator/generate.js');
   assert.match(generationPrompt({ kind: 'quiz', count: 10, ask: 'weeks 1-5', format: 'pdf', hasSource: true, unitsPicked: true }), /already exactly the weeks\/lectures asked for/);
 });
+
+test('gpa: real credit hours give exact grades; a whole transcript is worked out per semester', async () => {
+  const g = await import('../src/gpa.js');
+  const t = g.gpaTool({ cgpa: 3.23, done_level: 200, target: 'first class', this_semester_credits: [3, 3, 3, 3, 3, 3, 1] }).text;
+  assert.match(t, /needs a gpa of at least 3\.79 every remaining semester\./);
+  assert.match(t, /7 courses, 19 credits/);
+  assert.match(t, /A in everything except at most 2 of the 3-credit courses at B\+, or at most 1 of them at B\./);
+  assert.doesNotMatch(t, /equal-credit courses/); // no made-up equal-credit example when real credits are known
+  assert.match(g.creditPlan(3.98, [3, 3, 3]).join(' '), /an A in every single course/);
+
+  const c = (...gr) => gr.map((x) => ({ grade: x, credits: 3 }));
+  const tr = g.gpaTool({
+    semesters: [
+      { level: 100, semester: 1, courses: c('A', 'B+', 'A', 'B', 'A', 'B+') },
+      { level: 100, semester: 2, courses: c('B+', 'B+', 'A', 'B', 'C+', 'A') },
+      { level: 200, semester: 1, courses: c('B', 'B+', 'A', 'B', 'B', 'A') },
+      { level: 200, semester: 2, courses: c('A', 'B+', 'B', 'B+', 'C+', 'B') },
+    ],
+    target: 'first class',
+  }).text;
+  assert.match(tr, /L100 sem 1: gpa 3\.67/);
+  assert.match(tr, /L200 sem 2: gpa 3\.25/);
+  assert.match(tr, /weighted gpa so far .*: 3\.44/);
+  assert.match(tr, /at least 3\.69 every remaining semester/);
+});
+
+test('files sent to the bot are described in the brief, and unreadable ones are owned up to', async () => {
+  const { situationBrief } = await import('../src/persona.js');
+  const fresh = situationBrief({ kind: 'dm', speaker: 'Ramzy', text: '', file: { name: 'transcript.pdf', fresh: true } });
+  assert.match(fresh, /\[sent a file: "transcript\.pdf"\]/);
+  assert.match(fresh, /is ATTACHED: you can read it/);
+  assert.match(situationBrief({ kind: 'dm', speaker: 'Ramzy', text: 'this is it', file: { name: 'x.pdf' } }), /sent a few minutes ago/);
+  assert.match(situationBrief({ kind: 'dm', speaker: 'Ramzy', text: '', file: { name: 'a.zip', fresh: true, unreadable: true } }), /you can't open/);
+});

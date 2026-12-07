@@ -315,7 +315,7 @@ export function situationBrief({
   kind, speaker, text, quoted, roastTarget, roastContext,
   spicy = true, flirt = true, visual = null, webSearch = false, bookSearch = false, lookUp = false, roastLevel = 2,
   today = '', headlines = '', page = '', pageError = '',
-  voice = null, songHunt = false, live = '', voiceReply = false, gpaAsk = false, creator = false, edited = '',
+  voice = null, songHunt = false, live = '', voiceReply = false, gpaAsk = false, creator = false, edited = '', file = null,
 }) {
   const lines = [];
   if (today) lines.push(`(right now it's ${today}, Ghana time.)`);
@@ -425,12 +425,19 @@ ${page}
     );
   } else if (visual) {
     lines.push('', `LATEST MESSAGE from ${speaker}: [sent ${what}, attached]${text ? ` with caption: "${text}"` : ''}`);
+  } else if (file?.fresh && !text) {
+    lines.push('', `LATEST MESSAGE from ${speaker}: [sent a file: "${file.name}"]`);
   } else {
     lines.push('', `LATEST MESSAGE from ${speaker}: "${text}"`);
   }
   if (text) lines.push(`(reply in the same language/mix as ${speaker}'s message above, and only joke if something is actually funny.)`);
   if (edited) {
     lines.push(`(${speaker} EDITED the message you already answered. it used to say: "${edited}". now it says: "${text}". answer what it says now. don't repeat your earlier answer; if it helps, a quick nod to the change ("ah you meant ...") is fine.)`);
+  }
+  if (file?.unreadable) {
+    lines.push(`(${speaker} sent a file ("${file.name}") you can't open: it's too big or not a pdf, word, powerpoint or text file. say so in a few words and ask for a pdf or a screenshot.)`);
+  } else if (file) {
+    lines.push(`(the file "${file.name}" ${file.fresh ? `${speaker} just sent` : `${speaker} sent a few minutes ago`} is ATTACHED: you can read it, so never say you can't see it or ask them to send it again. use what's in it. a transcript or results slip: read every course's grade and credit hours from it and pass them to gpa_calculator (courses per semester, or level_gpas) instead of guessing. if they sent it with no message, say in a line what it is and answer what they were asking about before; if that's not clear, ask what they want done with it.)`);
   }
   if (quoted?.text) {
     const extra = quoted.visual ? ` (that ${quoted.visual} is attached too)` : '';
