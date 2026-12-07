@@ -30,7 +30,7 @@ import { remindersCommand, setReminder, startReminders, wantsReminder } from './
 import { toSticker, wantsSticker } from './stickermaker.js';
 import { textToVoice, voiceEnabled, voiceStyleFrom, wantsVoiceReply } from './voice.js';
 import { bubbleGapMs, noticeMs } from './pacing.js';
-import { enforceRetention, flush as flushMemory, recentTextsBy } from './memory.js';
+import { editLine, enforceRetention, flush as flushMemory, recentTextsBy } from './memory.js';
 import { asksForPeerWork, GPA_ASK, PUSHBACK, introMessage, wantsCourseSlides, wantsLink } from './persona.js';
 import * as library from './library.js';
 import { asksGroup, createPolicy } from './policy.js';
@@ -52,6 +52,8 @@ import {
   senderIdentifiers,
   sleep,
   unwrapMessage,
+  editInfo,
+  tinyEdit,
 } from './util.js';
 
 const IGNORED = (jid) => !jid || jid === 'status@broadcast' || jid.endsWith('@newsletter');
@@ -118,7 +120,7 @@ function gate(ids, speaker, isAdmin) {
  * Send a model result like a person: react, then 1-3 texts, maybe a sticker,
  * then links on their own, then the PDF itself if one was found.
  */
-async function deliver({ chatJid, msg, result: full, kind, mention }) {
+async function deliver({ chatJid, msg, result: full, kind, mention, quote = false }) {
   const inGroup = isGroupJid(chatJid);
   // Nobody asked: one message, no sticker, links but never a whole file.
   const uninvited = UNINVITED_KINDS.includes(kind);
@@ -134,7 +136,7 @@ async function deliver({ chatJid, msg, result: full, kind, mention }) {
     : null;
 
   // People quote-reply in busy groups, rarely in DMs.
-  const quoteFirst = kind === 'roast' || (inGroup ? Math.random() < 0.6 : Math.random() < 0.1);
+  const quoteFirst = quote || kind === 'roast' || (inGroup ? Math.random() < 0.6 : Math.random() < 0.1);
   for (const [i, bubble] of result.bubbles.entries()) {
     const text = i === 0 && mention ? `@${mention.digits} ${bubble}` : bubble;
     await whatsapp.reply(chatJid, text, {
@@ -192,6 +194,8 @@ async function speak({ chatJid, msg, situation, withImages = false, search = fal
     if (line && ASKED_KINDS.includes(situation.kind)) await whatsapp.reply(chatJid, line, { quoted: msg });
     return;
   }
+  // Remember what was answered, so an edit of it can be answered again.
+  if (['direct', 'dm'].includes(situation.kind)) noteAnswered(chatJid, msg, situation.text);
   if (situation.voiceReply && result.bubbles?.length) {
     const spoken = result.bubbles.join(' ');
     // Ghanaian accent unless they asked for another accent / way of saying it.
@@ -203,8 +207,60 @@ async function speak({ chatJid, msg, situation, withImages = false, search = fal
     }
     logger.warn({ why: clip.error ?? 'send' }, 'voice reply fell back to text');
   }
-  await deliver({ chatJid, msg, result, kind: situation.kind, mention });
+  await deliver({ chatJid, msg, result, kind: situation.kind, mention, quote: Boolean(situation.edited) });
   if (UNINVITED_KINDS.includes(situation.kind)) lastUninvited.set(chatJid, { at: Date.now(), ids: senderIdentifiers(msg) });
+}
+
+// --- Edits ------------------------------------------------------------------------------
+
+const answeredMsgs = new Map(); // "chat|message id" -> { at, text }: messages the bot answered
+const ANSWERED_KEEP = 500;
+const EDIT_WINDOW_MS = 15 * 60_000;
+
+function noteAnswered(chatJid, msg, text) {
+  const id = msg?.key?.id;
+  if (!id) return;
+  answeredMsgs.set(`${chatJid}|${id}`, { at: Date.now(), text: String(text ?? '') });
+  if (answeredMsgs.size > ANSWERED_KEEP) answeredMsgs.delete(answeredMsgs.keys().next().value);
+}
+
+/**
+ * Someone edited a message. Memory always gets the new text. If it's a
+ * message the bot answered in the last 15 minutes and the meaning changed
+ * (not a typo fix), the new version is answered, quoting it. Otherwise
+ * nothing is said.
+ */
+async function handleEdit({ msg, chatJid, edit, ids, speaker, isAdmin, nemesis, inGroup }) {
+  if (!edit.originalId || !edit.text) return;
+  const old = editLine(chatJid, edit.originalId, edit.text);
+  const key = `${chatJid}|${edit.originalId}`;
+  const answered = answeredMsgs.get(key);
+  if (nemesis || !answered || Date.now() - answered.at > EDIT_WINDOW_MS) return;
+  if (store.isMuted(ids) || (inGroup && !store.groupEnabled(chatJid))) return;
+  const before = answered.text || old || '';
+  if (tinyEdit(before, edit.text) || edit.text.startsWith(config.commandPrefix)) {
+    answered.text = edit.text;
+    return;
+  }
+  const g = gate(ids, speaker, isAdmin);
+  if (g === 'warn') await whatsapp.reply(chatJid, pick(RATE_LIMIT_LINES), { quoted: msg });
+  if (g !== 'ok') return;
+  logger.info({ chatJid }, 'answering an edited message');
+  // Reply to the original message (now showing the new text).
+  const original = {
+    key: { remoteJid: chatJid, id: edit.originalId, fromMe: false, ...(msg.key?.participant ? { participant: msg.key.participant } : {}) },
+    message: edit.message,
+  };
+  const creator = ids.some((d) => config.creatorNumbers.includes(d));
+  await speak({
+    chatJid,
+    msg: original,
+    situation: {
+      speaker, text: edit.text, quoted: null, visual: null, roastLevel: store.roastLevel(chatJid), creator, ...flagsFor(chatJid, ids),
+      kind: inGroup ? 'direct' : 'dm', edited: before, gpaAsk: GPA_ASK.test(edit.text),
+    },
+    search: !wantsCourseSlides(edit.text),
+  });
 }
 
 // --- Backing off -------------------------------------------------------------------------
@@ -269,6 +325,13 @@ async function onMessage(msg) {
     return;
   }
 
+  // --- An edit of an earlier message ------------------------------------------
+  const edit = editInfo(msg);
+  if (edit) {
+    await handleEdit({ msg, chatJid, edit, ids, speaker, isAdmin, nemesis, inGroup });
+    return;
+  }
+
   // --- Sticker stash --------------------------------------------------------
   // Every sticker people send gets saved (animated ones too). Stickers an admin
   // DMs the bot are hand-picked additions: save, react, and don't chat back.
@@ -293,7 +356,7 @@ async function onMessage(msg) {
   const asLine = visual
     ? `[sent ${visual === 'sticker' ? 'a sticker' : 'an image'}]${text ? ` ${text}` : ''}`
     : ownAudio ? `[sent a voice note]${text ? ` ${text}` : ''}` : text;
-  remember(chatJid, speaker, asLine, ids);
+  remember(chatJid, speaker, asLine, ids, msg.key?.id);
 
   // --- A quiz is running: is this an answer? ----------------------------------
   const quiz = inGroup && !nemesis && text ? quizzes.get(chatJid) : null;

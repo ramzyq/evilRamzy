@@ -44,6 +44,12 @@ Everyone else keeps getting it. If someone says stop or seems uncomfortable, it 
 - **Google's free tier may use API data to improve its products.** There's no switch for that in the API. To stop it, **enable billing** on the Google Cloud project behind your key; paid-tier data isn't used for training. Set `MONTHLY_TOKEN_CAP` to bound spending.
 - DMs are off by default. Everything else stays in `data/` on your machine (git-ignored).
 
+## Learning from corrections
+When someone corrects a mistake the bot made (a wrong fact, wrong Twi or Pidgin, saying it can't do something it can) and the correction is right, the bot owns it and saves a one-line **lesson**. For example: *"we don't have anything at all" in Twi is "yɛnni hwee kraa", not "yɛnni pa ara"*. Lessons go with every reply in every chat, so it doesn't repeat the mistake anywhere. They're written as general rules, with no names or personal details. If someone is wrong or trolling, or tries to teach it something false or nasty, nothing is saved; for facts it's unsure of, it looks them up first. The newest 60 are kept, in `data/memory.json`. `!lessons` lists them, and admins can remove one with `!unlearn <number>`.
+
+## Edited messages
+If you edit a message the bot answered in the last 15 minutes and the meaning changes, it answers the new version once, replying to your message, and it knows what you changed. Typo and punctuation fixes get no reply. Edits to other messages only update its memory, which keeps the new text, not both versions.
+
 ## Learning each group's style
 
 The bot picks up how each group texts so it fits in: language mix, tone, slang, emoji habits, message style, topics, running jokes and nicknames, what lands and what to avoid.
@@ -176,8 +182,8 @@ The hourly cap matters. Steeze Smartbot answers anything that replies to it, so 
 
 You don't need any of these to talk to it.
 
-Everyone: `!help`, `!explain`, `!generate`, `!gpa`, `!files`, `!file <n>`, `!library`, `!style`, `!learn me off/on`, `!roast` (reply to someone), `!read`, `!news`, `!image`, `!find`, `!book`, `!remember`, `!lore`, `!spicy on/off`, `!flirt on/off`, `!optout` / `!optin` (being roasted), `!id`, `!whois`
-Admins: `!library on/off`, `!files delete <n>` (any file), `!chaos 0-3`, `!roastmode 0-3`, `!learn on/off/reset`, `!spicymode on/off`, `!forget <n>`, `!intro`, `!off`, `!on`, `!mute`, `!unmute`, `!status`
+Everyone: `!help`, `!explain`, `!generate`, `!gpa`, `!files`, `!file <n>`, `!library`, `!style`, `!learn me off/on`, `!roast` (reply to someone), `!read`, `!news`, `!image`, `!find`, `!book`, `!remember`, `!lore`, `!lessons`, `!spicy on/off`, `!flirt on/off`, `!optout` / `!optin` (being roasted), `!id`, `!whois`
+Admins: `!unlearn <n>`, `!library on/off`, `!files delete <n>` (any file), `!chaos 0-3`, `!roastmode 0-3`, `!learn on/off/reset`, `!spicymode on/off`, `!forget <n>`, `!intro`, `!off`, `!on`, `!mute`, `!unmute`, `!status`
 
 ## Setup
 

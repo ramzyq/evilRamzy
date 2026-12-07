@@ -2016,3 +2016,49 @@ test('voice: "i want a voice note", "sing for me", "narrate" ask for one; the bo
   assert.match(systemPrompt(), /you CAN send voice notes/);
   assert.match(systemPrompt(), /never cast yourself as an ai, bot, program or assistant/);
 });
+
+test('edits: recognised, typo fixes ignored, memory gets the new text, the model is told', async () => {
+  const { editInfo, tinyEdit } = await import('../src/util.js');
+  const wrapped = { message: { editedMessage: { message: { protocolMessage: { type: 14, key: { id: 'ORIG1' }, editedMessage: { conversation: 'who won the derby?' } } } } } };
+  assert.deepEqual(editInfo(wrapped), { originalId: 'ORIG1', message: { conversation: 'who won the derby?' }, text: 'who won the derby?' });
+  assert.equal(editInfo({ message: { protocolMessage: { type: 0, key: { id: 'X' } } } }), null); // a delete, not an edit
+  assert.equal(editInfo({ message: { conversation: 'hi' } }), null);
+
+  assert.ok(tinyEdit('whats the capital of ghan', 'whats the capital of ghana'));
+  assert.ok(tinyEdit('hii', 'Hii!'));
+  assert.ok(!tinyEdit('who won yesterday', 'who won the derby yesterday'));
+  assert.ok(!tinyEdit('is it 5', 'is it 6pm or 7pm'));
+
+  memory.remember('edit@g.us', 'Ama', 'who won yesterday', ['1'], 'M1');
+  assert.equal(memory.editLine('edit@g.us', 'M1', 'who won the derby yesterday'), 'who won yesterday');
+  assert.match(memory.transcriptLines('edit@g.us').join('\n') + JSON.stringify(memory.recentTextsBy('edit@g.us', ['1'])), /the derby/);
+  assert.equal(memory.editLine('edit@g.us', 'NOPE', 'x'), null);
+
+  const { situationBrief } = await import('../src/persona.js');
+  const brief = situationBrief({ kind: 'direct', speaker: 'Ama', text: 'who won the derby yesterday', edited: 'who won yesterday' });
+  assert.match(brief, /EDITED the message you already answered\. it used to say: "who won yesterday"/);
+});
+
+test('lessons: a correction is learned once, used in every chat, and admins can remove it', async () => {
+  const out = parseOutput('eii chairman, i stand corrected [[learn: "we don\'t have anything at all" in twi is "yɛnni hwee kraa", not "yɛnni pa ara"]]');
+  assert.deepEqual(out.bubbles, ['eii chairman, i stand corrected']);
+  assert.equal(out.lessons.length, 1);
+  assert.equal(parseOutput('ok (learn: masa means boss, not twi)').lessons[0], 'masa means boss, not twi');
+
+  assert.ok(memory.addLesson(out.lessons[0], 'Ramzy'));
+  assert.equal(memory.addLesson(out.lessons[0], 'Ama'), false); // already known
+  // Every chat sees it, not just the one it was learned in.
+  const body = buildRequest({ chatJid: 'some-other@g.us', situation: { kind: 'direct', speaker: 'Kofi', text: 'masa' } });
+  assert.match(body.contents[0].parts[0].text, /LESSONS[^\n]*\n- "we don't have anything at all" in twi is "yɛnni hwee kraa"/);
+
+  const msg = { key: { remoteJid: '1@g.us' }, message: { conversation: '' } };
+  assert.match(commands.handle({ msg, chatJid: '1@g.us', text: '!lessons', isAdmin: false, senderIds: ['9'] }), /yɛnni hwee kraa/);
+  assert.match(commands.handle({ msg, chatJid: '1@g.us', text: '!unlearn 1', isAdmin: false, senderIds: ['9'] }), /admins only/);
+  const n = memory.lessonsList().length;
+  assert.match(commands.handle({ msg, chatJid: '1@g.us', text: `!unlearn ${n}`, isAdmin: true, senderIds: ['9'] }), /unlearned/);
+
+  const prompt = systemPrompt();
+  assert.match(prompt, /\[\[learn: the rule for next time/);
+  assert.match(prompt, /masa, chale, charley, boss, sharp, ei\) is NOT twi/);
+  assert.match(prompt, /never describe yourself in machine terms/);
+});

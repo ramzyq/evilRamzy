@@ -7,7 +7,7 @@
  */
 import { config } from './config.js';
 import { bufferSize, clearBuffer, profileFor, profileText, resetGroup, REVIEW_LINES } from './learning.js';
-import { addLore, forgetLore, loreFor } from './memory.js';
+import { addLore, forgetLore, lessonsList, loreFor, removeLesson } from './memory.js';
 import { CHAOS } from './policy.js';
 import { imageGenEnabled } from './images.js';
 import { ffmpegPath, voiceEnabled } from './voice.js';
@@ -20,11 +20,11 @@ import { hasImage, isGroupJid, jidDigits, mentionedJids, quotedInfoOf, unwrapMes
 const PUBLIC = new Set([
   'help', 'explain', 'generate', 'gen', 'make', 'style', 'learn', 'roast', 'find', 'book', 'read', 'news', 'image', 'draw', 'imagine',
   'gpa', 'cgpa', 'files', 'file', 'library',
-  'quiz', 'leaderboard', 'lb', 'stopquiz', 'remind', 'reminders', 'sticker', 'cedi', 'rate', 'convert', 'score', 'song', 'transcribe', 'tr', 'spicy', 'flirt', 'optout', 'optin', 'remember', 'lore', 'id', 'whois',
+  'quiz', 'leaderboard', 'lb', 'stopquiz', 'remind', 'reminders', 'sticker', 'cedi', 'rate', 'convert', 'score', 'song', 'transcribe', 'tr', 'spicy', 'flirt', 'optout', 'optin', 'remember', 'lore', 'lessons', 'id', 'whois',
 ]);
 
 /** Commands only admins can run (everyone else is told so). */
-const ADMIN_ONLY = new Set(['forget', 'chaos', 'roastmode', 'spicymode', 'intro', 'off', 'on', 'mute', 'unmute', 'status']);
+const ADMIN_ONLY = new Set(['forget', 'unlearn', 'chaos', 'roastmode', 'spicymode', 'intro', 'off', 'on', 'mute', 'unmute', 'status']);
 
 const CHAOS_LABELS = {
   0: 'chilled (only talks when called)',
@@ -72,6 +72,7 @@ function helpText(isAdmin) {
     `${p()}find <anything> / ${p()}book <title> - if you like commands`,
     `${p()}remember <thing> - save an inside joke`,
     `${p()}lore - everything i remember about this chat`,
+    `${p()}lessons - mistakes people corrected me on (i don't repeat them)`,
     `${p()}spicy off - no 18+ stuff with you (${p()}spicy on to undo)`,
     `${p()}flirt off - no flirting with you at all (${p()}flirt on to undo)`,
     `${p()}optout - don't roast me (${p()}optin to undo)`,
@@ -89,6 +90,7 @@ function helpText(isAdmin) {
       `${p()}spicymode on/off - 18+ in this group (on by default)`,
       `${p()}library on/off - keep files posted here for ${p()}files (on by default). ${p()}files delete <number> removes one`,
       `${p()}forget <number> - delete a memory (numbers from ${p()}lore)`,
+      `${p()}unlearn <number> - drop a learned correction (numbers from ${p()}lessons)`,
       `${p()}off / ${p()}on - shut me up / let me loose here`,
       `${p()}mute / ${p()}unmute - reply to or @ someone`,
       `${p()}status - usage and settings`,
@@ -317,6 +319,17 @@ export function handle({ msg, chatJid, text, isAdmin, senderIds }) {
       const lore = loreFor(chatJid);
       if (!lore.length) return "nothing yet. this chat is boring or y'all just met";
       return lore.map((l, i) => `${i + 1}. ${l}`).join('\n');
+    }
+
+    case 'lessons': {
+      const lessons = lessonsList();
+      if (!lessons.length) return "no corrections learned yet. when i get something wrong, tell me the right thing and i'll remember it";
+      return ['*things people corrected me on* (i use these everywhere)', ...lessons.map((l, i) => `${i + 1}. ${l}`), ...(isAdmin ? ['', `${p()}unlearn <number> removes one`] : [])].join('\n');
+    }
+
+    case 'unlearn': {
+      const removed = removeLesson(Number.parseInt(cmd.args[0] ?? '', 10));
+      return removed ? `unlearned: "${removed}"` : `use ${p()}unlearn <number> from ${p()}lessons`;
     }
 
     case 'forget': {

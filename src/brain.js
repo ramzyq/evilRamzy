@@ -20,7 +20,7 @@ import { GPA_TOOL, gpaTool } from './gpa.js';
 import { lookUp } from './search.js';
 import { config } from './config.js';
 import { logger } from './logger.js';
-import { addLore, loreFor, nameFor, recentLinesBy, remember, transcriptLines } from './memory.js';
+import { addLesson, addLore, lessonsList, loreFor, nameFor, recentLinesBy, remember, transcriptLines } from './memory.js';
 import { BUBBLE_SPLIT, PASS_TOKEN, explainPrompt, looksLikeRequest, readPrompt, situationBrief, systemPrompt, wantsLink } from './persona.js';
 import { profileFor, profileText } from './learning.js';
 import { stickerCandidates } from './stickers.js';
@@ -34,6 +34,11 @@ const MAX_TOOL_ROUNDS = 2;
 
 function contextBlock(chatJid) {
   const out = [];
+  const lessons = lessonsList();
+  if (lessons.length) {
+    out.push(`LESSONS (mistakes you made before, corrected by people: get these right everywhere, don't repeat the old mistake):
+${lessons.map((l) => `- ${l}`).join('\n')}`);
+  }
   const lore = loreFor(chatJid);
   out.push(
     lore.length
@@ -304,7 +309,7 @@ function textualToolQuery(text, name) {
  */
 export function normalizeTags(text) {
   return String(text ?? '').replace(
-    /!?(?:\[{1,2}|\()\s*(react(?:ion)?|sticker|remember|link)\b\s*[:=]?\s*([^\[\]()]*?)\s*(?:\]{1,2}|\))/gi,
+    /!?(?:\[{1,2}|\()\s*(react(?:ion)?|sticker|remember|learn|link)\b\s*[:=]?\s*([^\[\]()]*?)\s*(?:\]{1,2}|\))/gi,
     (_, kind, value) => {
       const k = kind.toLowerCase().startsWith('react') ? 'react' : kind.toLowerCase();
       return `[[${k}:${value}]]`;
@@ -324,8 +329,13 @@ export function firstEmoji(value) {
  */
 export function parseOutput(raw) {
   let text = normalizeTags(String(raw ?? ''));
-  if (text.includes(PASS_TOKEN)) return { pass: true, bubbles: [], react: null, stickerWant: null, linkRefs: [], memos: [] };
+  if (text.includes(PASS_TOKEN)) return { pass: true, bubbles: [], react: null, stickerWant: null, linkRefs: [], memos: [], lessons: [] };
 
+  const lessons = [];
+  text = text.replace(/\[\[\s*learn\s*:\s*([^\]]+?)\s*\]\]/gi, (_, note) => {
+    lessons.push(note.trim());
+    return '';
+  });
   const memos = [];
   text = text.replace(/\[\[\s*remember\s*:\s*([^\]]+?)\s*\]\]/gi, (_, note) => {
     memos.push(note.trim());
@@ -377,7 +387,7 @@ export function parseOutput(raw) {
       return truncate(b, room);
     });
 
-  return { pass: false, bubbles, react, stickerWant, linkRefs, memos: memos.slice(0, 2) };
+  return { pass: false, bubbles, react, stickerWant, linkRefs, memos: memos.slice(0, 2), lessons: lessons.slice(0, 1) };
 }
 
 /** Pick the book results to attach: the ones the model cited, else the top two. */
@@ -703,6 +713,9 @@ export async function think({ chatJid, situation, images = [], search = false })
   if (!raw) return { ok: false, reason: 'empty' };
 
   const out = parseOutput(raw);
+  for (const lesson of out.lessons) {
+    if (addLesson(lesson, sit.speaker)) logger.info({ lesson }, 'learned a correction');
+  }
   for (const memo of out.memos) {
     if (addLore(chatJid, memo)) logger.info({ chatJid }, 'remembered something new');
   }

@@ -80,14 +80,27 @@ function chat(jid) {
 
 // --- Transcript -------------------------------------------------------------
 
-export function remember(chatJid, who, text, ids = []) {
+export function remember(chatJid, who, text, ids = [], id = '') {
   if (!text) return;
   const c = chat(chatJid);
   const now = Date.now();
   c.transcript = c.transcript.filter((l) => now - l.at < TRANSCRIPT_TTL_MS);
-  c.transcript.push({ who, ids, text: truncate(String(text).replace(/\s+/g, ' '), LINE_MAX_CHARS), at: now });
+  c.transcript.push({ who, ids, text: truncate(String(text).replace(/\s+/g, ' '), LINE_MAX_CHARS), at: now, ...(id ? { id } : {}) });
   c.transcript = c.transcript.slice(-TRANSCRIPT_MAX);
   scheduleSave();
+}
+
+/**
+ * Someone edited a message: put the new text in place of the old line.
+ * Returns the old text, or null when that message isn't in memory.
+ */
+export function editLine(chatJid, id, text) {
+  const line = (db.chats[chatJid]?.transcript ?? []).find((l) => l.id && l.id === id);
+  if (!line) return null;
+  const old = line.text;
+  line.text = truncate(String(text).replace(/\s+/g, ' '), LINE_MAX_CHARS);
+  scheduleSave();
+  return old;
 }
 
 /** Every line except the newest (which is restated as the message to answer). */
@@ -144,6 +157,38 @@ export function addLore(chatJid, text, { pinned = false } = {}) {
   }
   scheduleSave();
   return true;
+}
+
+// --- Lessons: corrections the bot learned, used in every chat ----------------
+
+const LESSONS_MAX = 60;
+const LESSON_MAX_CHARS = 240;
+
+/**
+ * Save a correction ("yɛnni hwee kraa, not yɛnni pa ara"). Lessons apply in
+ * every chat, newest kept when over the cap. False when it's a repeat.
+ */
+export function addLesson(text, by = '') {
+  const clean = truncate(String(text ?? '').replace(/\s+/g, ' ').trim(), LESSON_MAX_CHARS);
+  if (clean.length < 6) return false;
+  db.lessons ??= [];
+  const key = norm(clean);
+  if (db.lessons.some((l) => norm(l.text) === key || norm(l.text).includes(key) || key.includes(norm(l.text)))) return false;
+  db.lessons.push({ text: clean, by: String(by).slice(0, 60), at: Date.now() });
+  db.lessons = db.lessons.slice(-LESSONS_MAX);
+  scheduleSave();
+  return true;
+}
+
+export const lessonsList = () => (db.lessons ?? []).map((l) => l.text);
+
+/** Remove lesson n (1-based, as !lessons numbers them). Returns its text or null. */
+export function removeLesson(n) {
+  const list = db.lessons ?? [];
+  if (!Number.isInteger(n) || n < 1 || n > list.length) return null;
+  const [gone] = list.splice(n - 1, 1);
+  scheduleSave();
+  return gone.text;
 }
 
 export function loreFor(chatJid) {

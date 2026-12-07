@@ -79,6 +79,42 @@ export function messageText(msg) {
   ).trim();
 }
 
+/**
+ * An edit of an earlier message: { originalId, message, text } or null.
+ * WhatsApp sends it as a protocol message (type 14, MESSAGE_EDIT), sometimes
+ * wrapped in editedMessage, pointing at the original message's id.
+ */
+export function editInfo(msg) {
+  const m = msg?.message ?? {};
+  const proto = m.protocolMessage ?? m.editedMessage?.message?.protocolMessage;
+  if (!proto || Number(proto.type) !== 14 || !proto.editedMessage) return null;
+  const message = unwrapMessage(proto.editedMessage);
+  return { originalId: proto.key?.id ?? '', message, text: messageText({ message }) };
+}
+
+/** Lowercase letters and digits only: "Hiii!" and "hiii" are the same text. */
+const bare = (s) => String(s ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+/** A typo fix or punctuation change rather than a new meaning. */
+export function tinyEdit(before, after) {
+  const a = bare(before);
+  const b = bare(after);
+  if (a === b) return true;
+  if (Math.abs(a.length - b.length) > 3) return false;
+  // Edit distance (two rows), small strings only.
+  if (a.length > 400 || b.length > 400) return false;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i += 1) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j += 1) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    prev = cur;
+  }
+  const dist = prev[b.length];
+  return dist <= 2 && dist <= Math.max(a.length, b.length) * 0.15;
+}
+
 export function contextInfoOf(msg) {
   const m = unwrapMessage(msg?.message ?? msg);
   return (
