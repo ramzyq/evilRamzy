@@ -400,6 +400,7 @@ ${page}
   if (voiceReply) {
     lines.push(
       `YOUR REPLY WILL BE SENT AS A VOICE NOTE (read aloud). write it the way you'd say it: one message (no |||), 1-4 short spoken sentences, no emoji, no links, no lists, no symbols or formatting, numbers and maths said in words ("x squared", "fifty cedis"). same language rules as always. no [[react]]. only the words to be spoken: no stage directions, no "(in a british accent)", no notes on how it sounds; the accent is handled for you.`,
+      `if their message only asks for the voice note ("i said voice note", "vn pls") after you answered in text, don't apologise or talk about it: say your last answer again, out loud (a story: tell the story). never say "wait" or promise it later: this IS the voice note.`,
     );
   }
   if (lookUp && FOOTBALL_ASK.test(String(text ?? ''))) {

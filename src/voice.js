@@ -21,7 +21,7 @@ export const MAX_SPOKEN_CHARS = 700; // about 45 seconds of speech
 
 // "reply with a voice note", "send me voice", "voice note me", "say it", "talk to me"
 const VOICE_ASK =
-  /\b(want|need|give me|gimme|can i get|i fit get|make i hear)\b.{0,12}\b(voice ?notes?|voice ?messages?|vn|audio|your voice)\b|\bsing\b.{0,20}\b(for|to)\s+(me|us)\b|\bsing (me|us|a song|something)\b|\bnarrate\b|\b(read|tell)\b.{0,25}\b(out ?loud|aloud)\b|\b(voice ?note|voice ?message|vn)\s+(me|it|abeg|pls|please)\b|\b(in|with|by|as|via) (a )?(voice ?note|voice|audio|vn)\b|\b(reply|answer|respond|talk|say (it|that|am))\b.{0,20}\b(voice|audio|vn)\b|\b(send|drop)\b.{0,10}\b(voice|audio|vn)\b|\b(talk|speak) to me\b/i;
+  /\b(want|need|give me|gimme|can i get|i fit get|make i hear)\b.{0,12}\b(voice ?notes?|voice ?messages?|vn|audio|your voice)\b|\bsing\b.{0,20}\b(for|to)\s+(me|us)\b|\bsing (me|us|a song|something)\b|\bnarrate\b|\b(read|tell)\b.{0,25}\b(out ?loud|aloud)\b|\b(voice ?note|voice ?message|vn)\s+(me|it|abeg|pls|please)\b|\b(in|with|by|as|via) (a )?(voice ?note|voice|audio|vn)\b|\b(reply|answer|respond|talk|say (it|that|am))\b.{0,20}\b(voice|audio|vn)\b|\b(send|drop)\b.{0,10}\b(voice|audio|vn)\b|\b(talk|speak) to me\b|\b(using|use|through|for) (a |the )?(voice ?note|audio|vn)\b|\b(i said|i asked for|i wanted|i want|where('?s| is) (the|my)|still no|no) (a |the )?(voice ?note|vn|audio)\b|^\W*(a |the )?(voice ?note|vn)( pls| please| abeg)?\W*$/i;
 
 /** Does a message ask for the answer as a voice note? */
 export function wantsVoiceReply(text) {

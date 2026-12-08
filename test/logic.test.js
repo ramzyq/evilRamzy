@@ -2152,3 +2152,11 @@ test('files sent to the bot are described in the brief, and unreadable ones are 
   assert.match(situationBrief({ kind: 'dm', speaker: 'Ramzy', text: 'this is it', file: { name: 'x.pdf' } }), /sent a few minutes ago/);
   assert.match(situationBrief({ kind: 'dm', speaker: 'Ramzy', text: '', file: { name: 'a.zip', fresh: true, unreadable: true } }), /you can't open/);
 });
+
+test('voice: "using voice note" and "i said voice note" ask for audio; talk about voice notes does not', async () => {
+  const { wantsVoiceReply } = await import('../src/voice.js');
+  for (const t of ['@171516062900306 using voice note, tell me a story', 'masa i said voice note', 'voice note pls', 'where is the voice note']) assert.equal(wantsVoiceReply(t), true, t);
+  for (const t of ['i sent a voice note earlier', 'his voice note was funny', 'tell me a story']) assert.equal(wantsVoiceReply(t), false, t);
+  const { situationBrief } = await import('../src/persona.js');
+  assert.match(situationBrief({ kind: 'direct', speaker: 'R', text: 'i said voice note', voiceReply: true }), /say your last answer again, out loud/);
+});
