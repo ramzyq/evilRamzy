@@ -29,7 +29,7 @@ import { pageForPrompt, readSite, readTarget } from './web.js';
 import { cediText, liveForPrompt } from './live.js';
 import { scoreText } from './football.js';
 import { tipsResult } from './betting.js';
-import { BOOK_ASK, CANCEL_ASK, cancelBooking, expireBookings, freshSlip, hasBooking, newlyStarted, queueBooking, rememberSlip } from './booking.js';
+import { BOOK_ASK, CANCEL_ASK, cancelBooking, expireBookings, hasBooking, newlyStarted, queueBooking, rememberSlip } from './booking.js';
 import { createQuiz, parseQuizArgs, QUIZ_SCHEMA, quizPrompt, validQuestions } from './quiz.js';
 import { remindersCommand, setReminder, startReminders, wantsReminder } from './reminders.js';
 import { toSticker, wantsSticker } from './stickermaker.js';
@@ -576,7 +576,7 @@ async function onMessage(msg) {
       await handleCancelBooking({ msg, chatJid });
       return;
     }
-    if (BOOK_ASK.test(text) && freshSlip(chatJid)) {
+    if (BOOK_ASK.test(text)) { // never read as a new slip request; no slip -> "ask me for one first"
       await handleBooking({ msg, chatJid, speaker });
       return;
     }

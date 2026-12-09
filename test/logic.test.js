@@ -2367,7 +2367,8 @@ test('slip text: just matches and selections, no form or percentages; booking id
   assert.match(text, /1\. Manchester City vs Chelsea: \*Manchester City or draw \(1X\)\*/);
   assert.match(text, /total odds: \*10\.50\*/);
   assert.match(text, /just say "book it" and i'll book it for you/);
-  assert.doesNotMatch(text, /%|form|WWWWW|@/);
+  assert.doesNotMatch(text, /%|form|WWWWW/);
+  assert.match(text, /\*Manchester City or draw \(1X\)\* @ 1\.20/);
   const slip = b.bookable(r);
   assert.deepEqual(slip.picks[0], { home: 'Manchester City', away: 'Chelsea', kickoff: '2030-01-01T17:30Z', league: 'Premier League', selection: 'Manchester City or draw (1X)', odds: 1.2, ...book });
 });
@@ -2375,8 +2376,8 @@ test('slip text: just matches and selections, no form or percentages; booking id
 test('booking: "book it" queues the chat\'s last slip once, and stale requests expire', async () => {
   const bk = await import('../src/booking.js');
   bk._resetBooking();
-  for (const t of ['book it', 'booking code pls', 'send the sportybet code', 'evilramzy book this slip', 'load it on sporty']) assert.ok(bk.BOOK_ASK.test(t), t);
-  for (const t of ['the code is not running', 'i need to book a room', 'which book should i read']) assert.ok(!bk.BOOK_ASK.test(t), t);
+  for (const t of ['book it', 'book bet', 'Book Bet', 'book the bet', 'bookbet', 'book my bet', 'booking code pls', 'send the sportybet code', 'evilramzy book this slip', 'load it on sporty']) assert.ok(bk.BOOK_ASK.test(t), t);
+  for (const t of ['the code is not running', 'i need to book a room', 'which book should i read', 'facebook bet']) assert.ok(!bk.BOOK_ASK.test(t), t);
 
   const chat = 'booktest@g.us';
   assert.equal(bk.queueBooking(chat, 'Ama'), null, 'nothing to book yet');
@@ -2458,7 +2459,7 @@ test('slip text: a missed target and an unreachable SportyBet are said plainly',
 
 test('live games: off by default, the admin turns them on, and they show the minute and score', async () => {
   const b = await import('../src/betting.js');
-  assert.deepEqual(b.parseTipsArgs('10 odds live'), { include_live: true, target_odds: 10 });
+  assert.deepEqual(b.parseTipsArgs('10 odds live'), { live: 'mixed', target_odds: 10 });
   assert.equal((await b.tipsResult('5 odds live', { allowLive: false })).text, b.LIVE_OFF);
 
   const { store } = await import('../src/store.js');
@@ -2485,4 +2486,48 @@ test('live games: off by default, the admin turns them on, and they show the min
   const a = b.sportyOnly(ev);
   const text = b.slipText({ total: 1.5, sporty: true, picks: [{ analysis: a, pick: a.picks[0] }] });
   assert.match(text, /Betis vs Como \(🔴 live 41', 1-0\): \*Betis to win\*/);
+});
+
+test('betting: "safety doesn\'t matter" lowers the per-pick floor; an empty slip is an error, not a slip', async () => {
+  const b = await import('../src/betting.js');
+  assert.ok(b.RISKY_MIN_CHANCE < b.DEFAULT_MIN_CHANCE);
+  const analyses = Array.from({ length: 6 }, (_, i) => ({
+    home: { name: `H${i}` }, away: { name: `A${i}` }, date: `2030-01-0${i + 1}`,
+    picks: [{ market: 'x', key: 'home', p: 0.6, odds: 1.6, booked: true, edge: 0 }],
+  }));
+  assert.equal(b.chooseForTarget(analyses, 15, 'risky', 40, b.DEFAULT_MIN_CHANCE).length, 0, 'nothing is 80%+');
+  const legs = b.chooseForTarget(analyses, 15, 'risky', 40, b.RISKY_MIN_CHANCE);
+  assert.ok(legs.reduce((t, x) => t * x.pick.odds, 1) >= 15);
+  const src = (await import('node:fs')).readFileSync(new URL('../src/betting.js', import.meta.url), 'utf8');
+  assert.match(src, /if \(!chosen\.length\) return \{ error: 'no_picks'/);
+  assert.match(src, /never say you are booking it/);
+});
+
+test('betting: what the message says (league, live, odds, risky, today) reaches the slip; one pick per match', async () => {
+  const b = await import('../src/betting.js');
+  assert.deepEqual(
+    b.argsFromText('okay i want 15 odds. champions league. you can add live games. it must reach 15 odds i don’t care about the safety'),
+    { league: 'champions league', live: 'mixed', target_odds: 15, risk: 'risky' },
+  );
+  assert.deepEqual(b.argsFromText('gimme 15 odds, 70% win each for the champions league games today'), { league: 'champions league', days: 1, target_odds: 15, min_chance: 0.7 });
+  assert.deepEqual(b.argsFromText('predict arsenal vs real madrid'), {});
+  const src = (await import('node:fs')).readFileSync(new URL('../src/brain.js', import.meta.url), 'utf8');
+  assert.match(src, /bettingTool\(\{ \.\.\.\(call\.args \?\? \{\}\), \.\.\.argsFromText\(situation\.text\) \}/);
+  const sb = (await import('node:fs')).readFileSync(new URL('../src/sportybet.js', import.meta.url), 'utf8');
+  assert.match(sb, /new Map\(\[\.\.\.first\.events, \.\.\.rest\]\.map/);
+});
+
+test('live games: mixed, only or none, read from how people say it', async () => {
+  const b = await import('../src/betting.js');
+  const cases = {
+    'add live games': 'mixed', 'you can add live games': 'mixed', 'mix live and upcoming': 'mixed',
+    'only live games': 'only', 'live games only': 'only', 'just live matches pls': 'only',
+    'no live games': 'none', 'without live games': 'none', 'dont add live games': 'none', '15 odds, no live': 'none',
+    '10 odds': null,
+  };
+  for (const [text, want] of Object.entries(cases)) assert.equal(b.liveFromText(text), want, text);
+  assert.equal(b.liveModeOf({ include_live: true }), 'mixed');
+  assert.equal(b.liveModeOf({ live: 'only' }), 'only');
+  assert.equal(b.liveModeOf({}), 'none');
+  assert.equal((await b.tipsResult('5 odds live only', { allowLive: false })).text, b.LIVE_OFF);
 });

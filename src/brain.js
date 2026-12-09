@@ -16,7 +16,7 @@ import { cleanBubbleLinks, keepLiveLinks, normalizeUrl, URL_RE } from './linkche
 import { headlinesForPrompt, todayLine } from './news.js';
 import { plainMath } from './mathtext.js';
 import { FOOTBALL_TOOL, footballTool, leagueSlug as leagueish } from './football.js';
-import { BETTING_TOOL, bettingTool } from './betting.js';
+import { BETTING_TOOL, argsFromText, bettingTool } from './betting.js';
 import { GPA_TOOL, gpaTool } from './gpa.js';
 import { lookUp } from './search.js';
 import { config } from './config.js';
@@ -585,7 +585,8 @@ async function runTools(calls, offset0 = 0, situation = {}, cards = []) {
       response = await footballTool(call.args ?? {});
     } else if (call.name === BETTING_TOOL.name) {
       // Live games: only where the admin allowed them, or the admin is asking.
-      response = await bettingTool(call.args ?? {}, { allowLive: Boolean(situation.liveOk) });
+      // What they said wins over what the model passed: a league, live games, the odds.
+      response = await bettingTool({ ...(call.args ?? {}), ...argsFromText(situation.text) }, { allowLive: Boolean(situation.liveOk) });
       // A slip is long and exact: it goes out as its own message, word for
       // word, instead of squeezed into (and cut off in) the chat reply.
       if (response.text) {

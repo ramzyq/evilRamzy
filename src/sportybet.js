@@ -217,7 +217,8 @@ export async function tournamentEvents(tournament) {
     const pages = Math.min(10, Math.ceil(first.total / 10));
     const rest = [];
     for (let n = 2; n <= pages; n += 1) rest.push(...(await fetchPage(tournament, 10, n)).events);
-    const events = [...first.events, ...rest];
+    // Pages can overlap while the list changes: one entry per match.
+    const events = [...new Map([...first.events, ...rest].map((e) => [e.id, e])).values()];
     cache.set(tournament, { at: Date.now(), events });
     return events;
   } catch (err) {
@@ -230,7 +231,8 @@ export async function tournamentEvents(tournament) {
 export async function upcomingEvents(tournaments = Object.keys(TOURNAMENTS), days = 3) {
   const until = Date.now() + days * 86400_000;
   const lists = await Promise.all(tournaments.map(tournamentEvents));
-  return lists.flat()
+  const unique = [...new Map(lists.flat().map((e) => [e.id, e])).values()];
+  return unique
     .filter((e) => e.start > Date.now() + 5 * 60_000 && e.start < until && e.selections.length)
     .sort((a, b) => a.start - b.start);
 }

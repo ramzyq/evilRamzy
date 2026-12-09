@@ -26,7 +26,7 @@ const lastSlips = new Map(); // chatJid -> { picks, total, at }
 
 /** "book it", "booking code", "give me the code", "load it on sporty"... */
 // Not a bare "the code": people talk about code in a study group.
-export const BOOK_ASK = /\b(book(ing)?\s*codes?|book\s*(it|this|that|am|them|the\s*(slip|games?|selections?|picks?))|(slip|sporty(bet)?)\s*code|code\s*for\s*(it|this|that|the\s*(slip|games?))|load\s*(it|this|am)\s*(on|for|in)\s*sporty)/i;
+export const BOOK_ASK = /\b(book(ing)?\s*codes?|bookbet|book\s*(it|this|that|am|them|bets?|(my|the|this|that|ur|your)\s*(bets?|slip|games?|selections?|picks?))\b|(slip|sporty(bet)?)\s*code|code\s*for\s*(it|this|that|the\s*(slip|games?|bet))|load\s*(it|this|am)\s*(on|for|in)\s*sporty)/i;
 
 export function rememberSlip(chatJid, slip) {
   if (!slip?.picks?.length) return;
