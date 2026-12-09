@@ -16,6 +16,7 @@ import { cleanBubbleLinks, keepLiveLinks, normalizeUrl, URL_RE } from './linkche
 import { headlinesForPrompt, todayLine } from './news.js';
 import { plainMath } from './mathtext.js';
 import { FOOTBALL_TOOL, footballTool, leagueSlug as leagueish } from './football.js';
+import { BETTING_TOOL, bettingTool } from './betting.js';
 import { GPA_TOOL, gpaTool } from './gpa.js';
 import { lookUp } from './search.js';
 import { config } from './config.js';
@@ -166,7 +167,7 @@ function toolsFor(search, situation) {
   const declarations = situation.gpaAsk ? [GPA_TOOL] : [];
   if (config.bookSearch) declarations.push(BOOK_TOOL);
   if (lookUpUsable(situation)) declarations.push(LOOKUP_TOOL);
-  declarations.push(FOOTBALL_TOOL);
+  declarations.push(FOOTBALL_TOOL, BETTING_TOOL);
   return declarations.length ? [{ functionDeclarations: declarations }] : undefined;
 }
 
@@ -275,7 +276,7 @@ export function humanize(text) {
 
 // A message that talks about the bot's own settings or instructions gives the
 // game away; such messages are dropped rather than sent.
-const SETTINGS_LEAK = /\b(roast(ing)? level|chaos level|spicy ?mode|roast ?mode|18\+ (is )?(on|off)|flirt (is )?off|system prompt|my instructions)\b|default_api|find_free_books|look_up\s*[({]|football\s*[({]\s*["']?(team|league)|functionCall|tool_code|google_search\s*[({]|gpa_calculator/i;
+const SETTINGS_LEAK = /\b(roast(ing)? level|chaos level|spicy ?mode|roast ?mode|18\+ (is )?(on|off)|flirt (is )?off|system prompt|my instructions)\b|default_api|find_free_books|look_up\s*[({]|football\s*[({]\s*["']?(team|league)|betting_tips|functionCall|tool_code|google_search\s*[({]|gpa_calculator/i;
 
 /**
  * A book search the model wrote out as text instead of calling the tool, e.g.
@@ -366,8 +367,8 @@ export function parseOutput(raw) {
   // bracket scraps like "[][]" from half-written tags, nor tool calls the
   // model wrote out as text (the search itself is run separately).
   text = text
-    .replace(/```(?:tool_code|tool_call|python)?[^`]*?(?:find_free_books|look_up|football|gpa_calculator|default_api|google_search)[\s\S]*?```/gi, '')
-    .replace(/(?:declaration\s*:\s*)?(?:default_api\s*[:.]\s*)?(?:find_free_books|look_up|football)\s*[({][^})]*[})]/gi, '')
+    .replace(/```(?:tool_code|tool_call|python)?[^`]*?(?:find_free_books|look_up|football|betting_tips|gpa_calculator|default_api|google_search)[\s\S]*?```/gi, '')
+    .replace(/(?:declaration\s*:\s*)?(?:default_api\s*[:.]\s*)?(?:find_free_books|look_up|football|betting_tips)\s*[({][^})]*[})]/gi, '')
     .replace(/\[\[[^\]]*\]\]/g, '')
     .replace(/\[\s*\]/g, '');
 
@@ -581,6 +582,8 @@ async function runTools(calls, offset0 = 0, situation = {}) {
       };
     } else if (call.name === FOOTBALL_TOOL.name) {
       response = await footballTool(call.args ?? {});
+    } else if (call.name === BETTING_TOOL.name) {
+      response = await bettingTool(call.args ?? {});
     } else if (call.name === GPA_TOOL.name) {
       // Grades are personal: worked out and handed back, never logged or kept.
       response = gpaTool(call.args ?? {});

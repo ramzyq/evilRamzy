@@ -48,9 +48,9 @@ test('only the full name evilRamzy (any case) summons it', async () => {
 test('user rate limit warns once, then goes silent', () => {
   let t = 0;
   const p = createPolicy({ now: () => t });
-  for (let i = 0; i < 6; i += 1) assert.equal(p.userAllowed('u', false), 'ok');
-  assert.equal(p.userAllowed('u', false), 'warn');
-  assert.equal(p.userAllowed('u', false), 'silent');
+  for (let i = 0; i < 6; i += 1) assert.equal(p.userAllowed('u', false, 6), 'ok');
+  assert.equal(p.userAllowed('u', false, 6), 'warn');
+  assert.equal(p.userAllowed('u', false, 6), 'silent');
   assert.equal(p.userAllowed('u', true), 'ok');
   t += 11 * 60_000;
   assert.equal(p.userAllowed('u', false), 'ok');
@@ -1302,13 +1302,13 @@ test('the bot knows the date, gets the look_up tool, and sees pages linked in ch
   const { situationBrief } = await import('../src/persona.js');
   const body = buildRequest({ chatJid: 'web1', situation: { kind: 'direct', speaker: 'Ama', text: 'who won?' }, search: true });
   const names = body.tools[0].functionDeclarations.map((d) => d.name);
-  assert.deepEqual(names, ['find_free_books', 'look_up', 'football']);
+  assert.deepEqual(names, ['find_free_books', 'look_up', 'football', 'betting_tips']);
   assert.match(body.contents[0].parts[0].text, /right now it's \w+day, \d+ \w+ 20\d\d/);
 
   config.webSearch = false;
   try {
     const off = buildRequest({ chatJid: 'web1', situation: { kind: 'direct', speaker: 'Ama', text: 'x' }, search: true });
-    assert.deepEqual(off.tools[0].functionDeclarations.map((d) => d.name), ['find_free_books', 'football']);
+    assert.deepEqual(off.tools[0].functionDeclarations.map((d) => d.name), ['find_free_books', 'football', 'betting_tips']);
   } finally {
     config.webSearch = true;
   }
@@ -2159,4 +2159,199 @@ test('voice: "using voice note" and "i said voice note" ask for audio; talk abou
   for (const t of ['i sent a voice note earlier', 'his voice note was funny', 'tell me a story']) assert.equal(wantsVoiceReply(t), false, t);
   const { situationBrief } = await import('../src/persona.js');
   assert.match(situationBrief({ kind: 'direct', speaker: 'R', text: 'i said voice note', voiceReply: true }), /say your last answer again, out loud/);
+});
+
+test('rate limit: generous, DMs looser than groups, and the line is friendly', async () => {
+  const { config } = await import('../src/config.js');
+  assert.ok(config.userRateLimit >= 30);
+  assert.ok(config.dmRateLimit > config.userRateLimit);
+  const src = (await import('node:fs')).readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /break from you specifically|talked enough|used up your turns/);
+});
+
+test('betting: odds maths, form, h2h and a full analysis from an ESPN summary', async () => {
+  const b = await import('../src/betting.js');
+  assert.equal(b.americanToDecimal('+400'), 5);
+  assert.equal(b.americanToDecimal(-200), 1.5);
+  assert.equal(b.americanToDecimal('x'), null);
+
+  const g = b.goalModel(1.6, 1.1);
+  assert.ok(Math.abs(g.home + g.draw + g.away - 1) < 0.001);
+  assert.ok(g.home > g.away && g.over15 > g.over25 && g.over25 > g.over35);
+
+  const imp = b.impliedProbs({ home: 1.5, draw: 4.5, away: 6 });
+  assert.ok(Math.abs(imp.home + imp.draw + imp.away - 1) < 1e-9);
+
+  // The bookie's goals line maps back to a sensible expected total.
+  const t = b.totalFromLine({ line: 2.5, over: 1.9, under: 1.9 });
+  assert.ok(t > 2.4 && t < 2.9, String(t));
+
+  const ev = (home, hs, as, res) => ({ homeTeamId: home, homeTeamScore: String(hs), awayTeamScore: String(as), gameResult: res });
+  const summary = {
+    header: { id: '1', league: { name: 'Premier League' }, competitions: [{ date: '2030-01-01T15:00Z', status: { type: { state: 'pre' } }, competitors: [
+      { homeAway: 'home', team: { id: '10', displayName: 'Arsenal' } },
+      { homeAway: 'away', team: { id: '20', displayName: 'Chelsea' } },
+    ] }] },
+    lastFiveGames: [
+      { team: { id: '10' }, events: [ev('10', 3, 0, 'W'), ev('99', 0, 2, 'W'), ev('10', 1, 1, 'D'), ev('10', 2, 0, 'W'), ev('98', 1, 0, 'L')] },
+      { team: { id: '20' }, events: [ev('20', 0, 1, 'L'), ev('97', 2, 0, 'L'), ev('20', 1, 1, 'D'), ev('96', 3, 1, 'L'), ev('20', 2, 2, 'D')] },
+    ],
+    seasonseries: [{ type: 'head-to-head', events: [
+      { status: 'post', date: '2025-01-01', competitors: [{ homeAway: 'home', team: { id: '10', displayName: 'Arsenal' }, score: '2' }, { homeAway: 'away', team: { id: '20', displayName: 'Chelsea' }, score: '0' }] },
+      { status: 'post', date: '2024-01-01', competitors: [{ homeAway: 'home', team: { id: '20', displayName: 'Chelsea' }, score: '1' }, { homeAway: 'away', team: { id: '10', displayName: 'Arsenal' }, score: '1' }] },
+      { status: 'post', date: '2023-01-01', competitors: [{ homeAway: 'home', team: { id: '10', displayName: 'Arsenal' }, score: '3' }, { homeAway: 'away', team: { id: '20', displayName: 'Chelsea' }, score: '1' }] },
+    ] }],
+    standings: { groups: [{ standings: { entries: [
+      { id: '10', stats: [{ name: 'rank', value: 1 }, { name: 'points', value: 40 }] },
+      { id: '30', stats: [{ name: 'rank', value: 2 }] },
+      { id: '20', stats: [{ name: 'rank', value: 3 }, { name: 'points', value: 30 }] },
+    ] } }] },
+    odds: [{ homeTeamOdds: { moneyLine: -150 }, awayTeamOdds: { moneyLine: 400 }, drawOdds: { moneyLine: 300 }, overUnder: 2.5, overOdds: -110, underOdds: -110 }],
+  };
+  const f = b.formOf(summary.lastFiveGames, '10');
+  assert.deepEqual([f.results, f.gf, f.ga], ['WWDWL', 8, 2]);
+  const h = b.headToHead(summary.seasonseries, '10', '20');
+  assert.deepEqual([h.home, h.draw, h.away, h.games], [2, 1, 0, 3]);
+  const book = b.bookOdds(summary.odds);
+  assert.deepEqual([book.home, book.away, book.draw, book.line], [1.67, 5, 4, 2.5]);
+
+  const a = b.analyse(summary);
+  assert.equal(a.home.name, 'Arsenal');
+  assert.ok(a.p.home > a.p.away, 'the better side in form, table and h2h is favourite');
+  assert.ok(Math.abs(a.p.home + a.p.draw + a.p.away - 1) < 1e-9);
+  const safe = b.bestPick(a, 'safe');
+  const risky = b.bestPick(a, 'risky');
+  assert.ok(safe.p > risky.p && safe.odds < risky.odds);
+  const text = b.analysisText(a, ['Saka back in training']);
+  assert.match(text, /Arsenal vs Chelsea/);
+  assert.match(text, /pick: \*/);
+  assert.match(text, /Saka back in training/);
+});
+
+test('betting: !tips arguments, headline keys, and when the brief asks for betting_tips', async () => {
+  const { parseTipsArgs, newsKeys } = await import('../src/betting.js');
+  assert.deepEqual(parseTipsArgs('arsenal'), { team: 'arsenal' });
+  assert.deepEqual(parseTipsArgs('epl 5'), { picks: 5, league: 'epl' });
+  assert.deepEqual(parseTipsArgs('10 odds safe'), { risk: 'safe', target_odds: 10 });
+  assert.equal(parseTipsArgs('today').days, 1);
+  assert.ok(newsKeys('Manchester City').includes('man city'));
+  assert.ok(newsKeys('Tottenham Hotspur').includes('spurs'));
+
+  const { BET_ASK, situationBrief } = await import('../src/persona.js');
+  for (const t of ['give me 5 odds', 'sure games for today', 'predict arsenal vs real madrid', 'over 2.5 for city', 'btts tips']) assert.ok(BET_ASK.test(t), t);
+  for (const t of ['study tips for dcit', 'did man u win', 'predict the output of this code']) assert.ok(!BET_ASK.test(t), t);
+  assert.match(situationBrief({ kind: 'direct', speaker: 'R', text: 'give me a 5 odds slip', lookUp: true }), /betting_tips/);
+
+});
+
+test('sportybet: reads its markets, matches its team names to ESPN, and prices picks at its odds', async () => {
+  const sb = await import('../src/sportybet.js');
+  const raw = {
+    eventId: 'sr:match:1', homeTeamName: 'Man City', awayTeamName: 'Chelsea FC', estimateStartTime: Date.parse('2030-01-01T17:30Z'),
+    markets: [
+      { id: '1', status: 0, outcomes: [{ id: '1', desc: 'Home', odds: '1.60', probability: '0.6', isActive: 1 }, { id: '2', desc: 'Draw', odds: '4.20', probability: '0.22', isActive: 1 }, { id: '3', desc: 'Away', odds: '5.00', probability: '0.18', isActive: 1 }] },
+      { id: '18', status: 0, specifier: 'total=2.5', outcomes: [{ id: '12', desc: 'Over 2.5', odds: '1.70', probability: '0.57', isActive: 1 }, { id: '13', desc: 'Under 2.5', odds: '2.10', probability: '0.43', isActive: 1 }] },
+      { id: '18', status: 0, specifier: 'total=5', outcomes: [{ id: '12', desc: 'Over 5', odds: '9', probability: '0.1', isActive: 1 }] },
+      { id: '10', status: 0, outcomes: [{ id: '9', desc: 'Home or Draw', odds: '1.15', probability: '0.82', isActive: 1 }] },
+      { id: '29', status: 0, outcomes: [{ id: '74', desc: 'Yes', odds: '1.65', probability: '0.58', isActive: 1 }, { id: '76', desc: 'No', odds: '2.15', probability: '0.42', isActive: 0 }] },
+    ],
+  };
+  const ev = sb.toEvent(raw, 'sr:tournament:17');
+  assert.equal(ev.league, 'Premier League');
+  assert.deepEqual(ev.selections.map((s) => s.key), ['home', 'draw', 'away', 'over:2.5', 'under:2.5', '1X', 'gg']);
+
+  assert.ok(sb.sameTeam('Man City', 'Manchester City'));
+  assert.ok(sb.sameTeam('Copenhagen', 'F.C. København'));
+  assert.ok(sb.sameTeam('Rennes', 'Stade Rennais'));
+  const espn = [
+    { home: { name: 'Atletico Madrid' }, away: { name: 'PSV Eindhoven' }, date: '2030-01-01T17:30Z' },
+    { home: { name: 'Manchester City' }, away: { name: 'Chelsea' }, date: '2030-01-01T17:30Z' },
+  ];
+  assert.equal(sb.findFixture(espn, 'Man City', 'Chelsea FC', ev.start), espn[1]);
+  assert.equal(sb.findFixture(espn, 'Real Madrid', 'Arsenal', ev.start), null, 'one shared word is not the same fixture');
+
+  const b = await import('../src/betting.js');
+  const only = b.sportyOnly(ev);
+  assert.equal(only.picks.find((x) => x.key === 'home').odds, 1.6);
+  const model = b.matchModel(2.1, 0.8, { home: 0.7, draw: 0.18, away: 0.12 });
+  const priced = b.candidates({ home: { name: 'Manchester City' }, away: { name: 'Chelsea' }, model }, ev);
+  const home = priced.find((x) => x.key === 'home');
+  assert.equal(home.market, 'Manchester City to win');
+  assert.ok(Math.abs(home.p - (0.4 * 0.7 + 0.6 * 0.6)) < 1e-9);
+  assert.ok(home.edge > 0, 'we rate it above the price: value');
+});
+
+test('betting: a slip built to a target total odds reaches it without overshooting far', async () => {
+  const b = await import('../src/betting.js');
+  // 20 matches, each with a 1.5 pick (64%) and a 2.2 pick (44%).
+  const analyses = Array.from({ length: 20 }, (_, i) => ({
+    home: { name: `H${i}` }, away: { name: `A${i}` }, date: `2030-01-${String(i + 1).padStart(2, '0')}`,
+    picks: [
+      { market: 'a', key: 'over1.5', p: 0.64, odds: 1.5, booked: true, edge: -0.04 },
+      { market: 'b', key: 'home', p: 0.44, odds: 2.2, booked: true, edge: -0.03 },
+    ],
+  }));
+  for (const target of [10, 100, 1000]) {
+    const legs = b.chooseForTarget(analyses, target, 'balanced', 40, 0.4);
+    const total = legs.reduce((t, x) => t * x.pick.odds, 1);
+    assert.ok(total >= target, `${target}: got ${total}`);
+    assert.ok(total < target * 2.2, `${target}: overshot to ${total}`);
+    assert.equal(new Set(legs.map((x) => x.analysis)).size, legs.length, 'one pick per match');
+  }
+  assert.deepEqual(b.parseTipsArgs('100+ odds'), { target_odds: 100 });
+  assert.deepEqual(b.parseTipsArgs('50 odds risky'), { risk: 'risky', target_odds: 50 });
+});
+
+test('betting: every SportyBet market is read and priced, 1UP/2UP included', async () => {
+  const { outcomeKey } = await import('../src/sportybet.js');
+  const k = (id, spec, d) => outcomeKey(id, spec, d, 'Fulham', 'Brentford');
+  assert.deepEqual(k('60200', '', 'Home'), { key: 'up1:home', label: 'Fulham to win (1UP)' });
+  assert.equal(k('60100', '', 'Away').key, 'up2:away');
+  assert.equal(k('60200', '', 'Draw'), null, 'the 1UP draw is the plain draw');
+  assert.equal(k('60110', '', 'Home or Draw').key, 'up1:1X');
+  assert.equal(k('18', 'total=3', 'Over 3'), null, 'whole lines can be void');
+  assert.equal(k('68', 'total=0.5', 'Over 0.5').key, 'h1over:0.5');
+  assert.equal(k('20', 'total=1.5', 'Under 1.5').label, 'Brentford under 1.5 goals');
+  assert.equal(k('14', 'hcp=0:1', 'Away (0:1)').key, 'eh:0:1:away');
+  assert.deepEqual(k('16', 'hcp=-1.5', 'Away (+1.5)'), { key: 'ah:-1.5:away', label: 'Brentford +1.5 (asian handicap)' });
+  assert.equal(k('16', 'hcp=-1', 'Home (-1.0)'), null);
+  assert.equal(k('25', '', '7+').key, 'range:7:99');
+  assert.equal(k('31', '', 'No').label, 'Brentford to score');
+  assert.equal(k('11', '', 'Home'), null, 'draw no bet is left out');
+
+  const b = await import('../src/betting.js');
+  const m = b.matchModel(1.6, 1.1);
+  const c = (key) => b.chanceOf(m, key);
+  assert.ok(Math.abs(c('home') + c('draw') + c('away') - 1) < 1e-3);
+  assert.ok(Math.abs(c('over:2.5') + c('under:2.5') - 1) < 1e-3);
+  assert.ok(c('up1:home') > c('up2:home') && c('up2:home') > c('home'), '1UP > 2UP > plain win');
+  assert.ok(c('up1:1X') > c('1X'));
+  assert.ok(Math.abs(c('eh:0:1:away') - c('X2')) < 1e-9, 'away with a goal start = away or draw');
+  assert.ok(c('ah:-1.5:home') < c('home'), 'winning by 2+ is rarer than winning');
+  assert.ok(Math.abs(c('tts:none') + c('tts:home') + c('tts:away') + c('tts:both') - 1) < 1e-3);
+  assert.ok(Math.abs(c('first:home') + c('first:away') + c('first:none') - 1) < 1e-9);
+  assert.ok(c('h1over:0.5') < c('h2over:0.5'), 'more goals after the break');
+  assert.equal(b.familyOf('up1:1X'), '1up/2up');
+  assert.equal(b.familyOf('ah:-1.5:home'), 'handicap');
+});
+
+test('betting: a big-odds slip keeps every pick above the chance floor and mixes markets', async () => {
+  const b = await import('../src/betting.js');
+  const fams = ['over:1.5', 'up1:home', '1X', 'homeover:0.5', 'ah:1.5:home', 'h2over:0.5'];
+  const analyses = Array.from({ length: 30 }, (_, i) => ({
+    home: { name: `H${i}` }, away: { name: `A${i}` }, date: `2030-01-${String((i % 28) + 1).padStart(2, '0')}`,
+    picks: [
+      ...fams.map((key, j) => ({ market: key, key, p: 0.86 - j * 0.005, odds: 1.3, booked: true, edge: 0 })),
+      { market: 'long', key: 'away', p: 0.3, odds: 3.2, booked: true, edge: 0 },
+    ],
+  }));
+  const legs = b.chooseForTarget(analyses, 100);
+  const total = legs.reduce((t, x) => t * x.pick.odds, 1);
+  assert.ok(total >= 100);
+  assert.ok(legs.every((x) => x.pick.p >= b.DEFAULT_MIN_CHANCE), 'no pick under the floor');
+  assert.equal(b.DEFAULT_MIN_CHANCE, 0.8);
+  const counts = {};
+  for (const x of legs) counts[b.familyOf(x.pick.key)] = (counts[b.familyOf(x.pick.key)] ?? 0) + 1;
+  assert.ok(Math.max(...Object.values(counts)) <= b.FAMILY_CAP, JSON.stringify(counts));
+  assert.deepEqual(b.parseTipsArgs('100 odds 80%'), { min_chance: 0.8, target_odds: 100 });
 });

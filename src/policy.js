@@ -39,11 +39,11 @@ export function createPolicy({ random = Math.random, now = Date.now } = {}) {
    * Per-person rate limit for direct requests.
    * Returns 'ok' | 'warn' (first refusal: send one snarky line) | 'silent'.
    */
-  function userAllowed(userKey, isAdmin) {
+  function userAllowed(userKey, isAdmin, limit = config.userRateLimit) {
     if (isAdmin) return 'ok';
     const t = now();
     const hits = (userHits.get(userKey) ?? []).filter((x) => t - x < config.userRateWindowMs);
-    if (hits.length < config.userRateLimit) {
+    if (hits.length < limit) {
       hits.push(t);
       userHits.set(userKey, hits);
       warned.delete(userKey);

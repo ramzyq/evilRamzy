@@ -124,7 +124,8 @@ export const config = {
   libraryMb: int('LIBRARY_MB', 2048),
   libraryMaxFileMb: int('LIBRARY_MAX_FILE_MB', 100),
 
-  userRateLimit: int('USER_RATE_LIMIT', 6),
+  userRateLimit: int('USER_RATE_LIMIT', 30), // per person, per window, in groups
+  dmRateLimit: int('DM_RATE_LIMIT', 120), // per person, per window, in DMs
   userRateWindowMs: int('USER_RATE_WINDOW_MIN', 10) * 60_000,
   monthlyTokenCap: int('MONTHLY_TOKEN_CAP', 3_000_000),
   maxReplyChars: int('MAX_REPLY_CHARS', 700),

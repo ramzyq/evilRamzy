@@ -4,6 +4,8 @@
  * the reply the way a person would: read ticks, a pause, typing, maybe a
  * reaction, one to three texts, links, and a PDF when one was found.
  */
+import fs from 'node:fs';
+import path from 'node:path';
 import { config, configProblems, redacted } from './config.js';
 import { logger } from './logger.js';
 import { createWhatsApp } from './whatsapp.js';
@@ -26,6 +28,7 @@ import { generateImage, imageGenEnabled, prepareImage, returnImageSlot, takeImag
 import { pageForPrompt, readSite, readTarget } from './web.js';
 import { cediText, liveForPrompt } from './live.js';
 import { scoreText } from './football.js';
+import { tipsText } from './betting.js';
 import { createQuiz, parseQuizArgs, QUIZ_SCHEMA, quizPrompt, validQuestions } from './quiz.js';
 import { remindersCommand, setReminder, startReminders, wantsReminder } from './reminders.js';
 import { toSticker, wantsSticker } from './stickermaker.js';
@@ -61,9 +64,9 @@ import {
 const IGNORED = (jid) => !jid || jid === 'status@broadcast' || jid.endsWith('@newsletter');
 
 const RATE_LIMIT_LINES = [
-  "ok you've talked enough for now. later",
-  'i need a break from you specifically. try me in a bit',
-  "you've used up your turns. come back later",
+  "give me small time, i'm catching up. talk to me in a few minutes 🙏",
+  "you're keeping me busy 😅 give me a few minutes and i'm back",
+  "one sec, let me catch my breath. try me again in a few minutes",
 ];
 
 const FAILURE_LINES = {
@@ -114,8 +117,9 @@ function flagsFor(chatJid, ids) {
   return { flirt, spicy };
 }
 
-function gate(ids, speaker, isAdmin) {
-  return policy.userAllowed(ids[0] ?? speaker, isAdmin);
+function gate(ids, speaker, isAdmin, chatJid = '') {
+  const dm = Boolean(chatJid) && !isGroupJid(chatJid);
+  return policy.userAllowed(`${dm ? 'dm' : 'group'}|${ids[0] ?? speaker}`, isAdmin, dm ? config.dmRateLimit : config.userRateLimit);
 }
 
 /**
@@ -247,7 +251,7 @@ async function handleEdit({ msg, chatJid, edit, ids, speaker, isAdmin, nemesis, 
     answered.text = edit.text;
     return;
   }
-  const g = gate(ids, speaker, isAdmin);
+  const g = gate(ids, speaker, isAdmin, chatJid);
   if (g === 'warn') await whatsapp.reply(chatJid, pick(RATE_LIMIT_LINES), { quoted: msg });
   if (g !== 'ok') return;
   logger.info({ chatJid }, 'answering an edited message');
@@ -403,35 +407,35 @@ async function onMessage(msg) {
     }
     if (result.intro) await introduce(chatJid, { force: true });
     if (result.generate) {
-      const g = gate(ids, speaker, isAdmin);
+      const g = gate(ids, speaker, isAdmin, chatJid);
       if (g === 'warn') await whatsapp.reply(chatJid, pick(RATE_LIMIT_LINES), { quoted: msg });
       if (g === 'ok') await handleGenerate({ msg, chatJid, ask: result.generate.ask, imageAttached, userKey: ids[0] ?? speaker });
     }
     if (result.explain) {
-      const g = gate(ids, speaker, isAdmin);
+      const g = gate(ids, speaker, isAdmin, chatJid);
       if (g === 'warn') await whatsapp.reply(chatJid, pick(RATE_LIMIT_LINES), { quoted: msg });
       if (g === 'ok') await handleExplain({ msg, chatJid, topic: result.explain.topic, quoted, imageAttached });
     }
     if (result.read) {
-      const g = gate(ids, speaker, isAdmin);
+      const g = gate(ids, speaker, isAdmin, chatJid);
       if (g === 'warn') await whatsapp.reply(chatJid, pick(RATE_LIMIT_LINES), { quoted: msg });
       if (g === 'ok') await handleRead({ msg, chatJid, ...result.read });
     }
     if (result.image) {
-      const g = gate(ids, speaker, isAdmin);
+      const g = gate(ids, speaker, isAdmin, chatJid);
       if (g === 'warn') await whatsapp.reply(chatJid, pick(RATE_LIMIT_LINES), { quoted: msg });
       if (g === 'ok') await handleImage({ msg, chatJid, request: result.image.prompt });
     }
     if (result.news) await handleNews({ msg, chatJid, arg: result.news.arg });
-    if (result.cedi || result.score) {
+    if (result.cedi || result.score || result.tips) {
       void whatsapp.markRead(msg);
       whatsapp.startTyping(chatJid);
-      const line = result.cedi ? await cediText(result.cedi.args) : await scoreText(result.score.args);
+      const line = result.cedi ? await cediText(result.cedi.args) : result.tips ? await tipsText(result.tips.args) : await scoreText(result.score.args);
       await whatsapp.reply(chatJid, line, { quoted: msg, typing: false });
     }
     if (result.sendFile) await sendLibraryFile({ msg, chatJid, id: result.sendFile.id });
     if (result.gpa) {
-      const g = gate(ids, speaker, isAdmin);
+      const g = gate(ids, speaker, isAdmin, chatJid);
       if (g === 'warn') await whatsapp.reply(chatJid, pick(RATE_LIMIT_LINES), { quoted: msg });
       if (g === 'ok') {
         await speak({ chatJid, msg, situation: { ...base, kind: inGroup ? 'direct' : 'dm', text: result.gpa.ask, gpaAsk: true } });
@@ -446,7 +450,7 @@ async function onMessage(msg) {
     }
     if (result.reminders) await whatsapp.reply(chatJid, remindersCommand(senderJid(msg), result.reminders.args), { quoted: msg, typing: false });
     if (result.quiz || result.remind || result.sticker || result.song || result.transcribe) {
-      const g = gate(ids, speaker, isAdmin);
+      const g = gate(ids, speaker, isAdmin, chatJid);
       if (g === 'warn') await whatsapp.reply(chatJid, pick(RATE_LIMIT_LINES), { quoted: msg });
       if (g !== 'ok') return;
       if (result.quiz) await handleQuiz({ msg, chatJid, args: result.quiz.args, starter: ids[0] ?? speaker });
@@ -472,7 +476,7 @@ async function onMessage(msg) {
     }
     if (result.roast) await handleRoast({ msg, chatJid, ids, isAdmin, speaker, text, targetJid: result.roast.targetJid });
     if (result.find) {
-      const g = gate(ids, speaker, isAdmin);
+      const g = gate(ids, speaker, isAdmin, chatJid);
       if (g === 'warn') await whatsapp.reply(chatJid, pick(RATE_LIMIT_LINES), { quoted: msg });
       if (g !== 'ok') return;
       await speak({ chatJid, msg, situation: { ...base, kind: 'find', text: result.find.query }, search: true });
@@ -506,7 +510,7 @@ async function onMessage(msg) {
   // --- Someone talked to the bot -------------------------------------------
   const direct = !inGroup ? config.dmEnabled : addressesBot(msg, text);
   if (direct) {
-    const g = gate(ids, speaker, isAdmin);
+    const g = gate(ids, speaker, isAdmin, chatJid);
     if (g === 'warn') await whatsapp.reply(chatJid, pick(RATE_LIMIT_LINES), { quoted: msg });
     if (g !== 'ok') return;
     // "remind me to ... friday 6pm": set it.
@@ -566,7 +570,7 @@ async function onMessage(msg) {
 
   // --- Someone asked the group for a file that was posted here before --------
   // Useful enough to answer untagged, except when the group set chaos 0.
-  if (text && chaos > 0 && library.asksForFile(text) && asksGroup(text) && gate(ids, speaker, isAdmin) === 'ok'
+  if (text && chaos > 0 && library.asksForFile(text) && asksGroup(text) && gate(ids, speaker, isAdmin, chatJid) === 'ok'
       && (await answerFromLibrary({ msg, chatJid, text }))) {
     return;
   }
@@ -576,7 +580,7 @@ async function onMessage(msg) {
   if (keptQuiet(chatJid, ids)) return;
 
   if (text && wantsLink(text) && asksGroup(text) && !asksForPeerWork(text) && policy.assistAllowed(chatJid, chaos)) {
-    if (gate(ids, speaker, isAdmin) !== 'ok') return;
+    if (gate(ids, speaker, isAdmin, chatJid) !== 'ok') return;
     await speak({ chatJid, msg, situation: { ...base, kind: 'assist' }, search: !wantsCourseSlides(text) });
     return;
   }
@@ -600,7 +604,7 @@ async function handleRoast({ msg, chatJid, ids, isAdmin, speaker, text, targetJi
     await whatsapp.reply(chatJid, "that one opted out. i don't fight civilians 🕊️", { quoted: msg });
     return;
   }
-  const g = gate(ids, speaker, isAdmin);
+  const g = gate(ids, speaker, isAdmin, chatJid);
   if (g === 'warn') await whatsapp.reply(chatJid, pick(RATE_LIMIT_LINES), { quoted: msg });
   if (g !== 'ok') return;
 
@@ -1216,6 +1220,29 @@ async function main() {
   startAdminServer();
   startNews();
   startReminders(async (jid, text, mentions) => Boolean(await whatsapp.reply(jid, text, { mentions, typing: false })));
+  // Outbox: messages the admin drops into data/outbox.json ([{ jid, text }])
+  // are sent once WhatsApp is up, then removed. A local file only.
+  const outboxPath = path.join(config.dataDir, 'outbox.json');
+  setInterval(async () => {
+    if (!fs.existsSync(outboxPath)) return;
+    let items;
+    try {
+      items = JSON.parse(fs.readFileSync(outboxPath, 'utf8'));
+    } catch {
+      return;
+    }
+    const left = [];
+    for (const item of Array.isArray(items) ? items : []) {
+      if (!item?.jid || !item?.text) continue;
+      const sent = await whatsapp.reply(item.jid, String(item.text));
+      if (sent) {
+        remember(item.jid, 'You', String(item.text), whatsapp.botNumbers());
+        logger.info({ chatJid: item.jid }, 'outbox message sent');
+      } else left.push(item);
+    }
+    if (left.length) fs.writeFileSync(outboxPath, JSON.stringify(left));
+    else fs.rmSync(outboxPath, { force: true });
+  }, 5000).unref();
   // Quiet groups still get a daily style review once enough messages came in.
   setInterval(() => {
     for (const jid of dueGroups()) if (store.groupLearns(jid)) void reviewGroup(jid);

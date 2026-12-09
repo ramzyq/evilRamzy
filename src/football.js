@@ -21,7 +21,7 @@ const SEARCH = 'https://site.web.api.espn.com/apis/search/v2';
 
 const cache = new Map(); // url -> { at, value }
 
-async function getJson(url, ttlMs) {
+export async function getJson(url, ttlMs) {
   const hit = cache.get(url);
   if (hit && Date.now() - hit.at < ttlMs) return hit.value;
   try {
@@ -150,7 +150,7 @@ export function toMatch(e) {
 }
 
 /** Every match of a team this season (all competitions), oldest first. */
-async function teamMatchList(id) {
+export async function teamMatchList(id) {
   const [past, next] = await Promise.all([
     getJson(`${ESPN}/all/teams/${id}/schedule`, LIVE_TTL),
     getJson(`${ESPN}/all/teams/${id}/schedule?fixture=true`, DAY_TTL),

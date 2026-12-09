@@ -269,6 +269,10 @@ export function asksForPeerWork(text) {
 export const GPA_ASK = /\b(c?gpa|fgpa|cwa|grade points?|first class|second class|2nd class|(second|2nd) (upper|lower)|third class|class of degree|graduate with)\b/i;
 
 // Questions about matches, scores and teams.
+const BET_STRONG = /\b(bet(s|ting|slip)?|odds|slips?|accas?|accumulators?|sure ?(games?|wins?)|bankers?|(over|under) ?\d\.5|btts|both teams to score|double chance|booking ?code)\b/i;
+const BET_WEAK = /\b(tips?|predictions?|predict|selections?|gg)\b/i;
+/** A betting question: a betting word, or "tips"/"prediction" about football. */
+export const BET_ASK = { test: (t) => BET_STRONG.test(t) || (BET_WEAK.test(t) && FOOTBALL_ASK.test(t)) };
 export const FOOTBALL_ASK = /\b(score[sd]?|scoreline|match(es)?|game|fixtures?|result|won|win|lose|lost|beat|draw|drew|played|playing|kick ?off|goals?|scorers?|scored|lineup|table|standings?|log|league|derby|vs\.?|versus|against|ft|half ?time|ucl|epl|afcon|champions league|premier league|black stars|kotoko|hearts)\b/i;
 
 /** Plain English (right or wrong), as opposed to pidgin, twi or a mix. */
@@ -403,7 +407,9 @@ ${page}
       `if their message only asks for the voice note ("i said voice note", "vn pls") after you answered in text, don't apologise or talk about it: say your last answer again, out loud (a story: tell the story). never say "wait" or promise it later: this IS the voice note.`,
     );
   }
-  if (lookUp && FOOTBALL_ASK.test(String(text ?? ''))) {
+  if (lookUp && BET_ASK.test(String(text ?? ''))) {
+    lines.push(`(if this is about betting on football: call betting_tips (team for one match, or nothing / a league for a slip; picks, target_odds, risk if they said) and answer from it. never invent odds, form or injuries.)`);
+  } else if (lookUp && FOOTBALL_ASK.test(String(text ?? ''))) {
     lines.push(`(football question: call the football tool first and answer from it: live/latest by default, a past day only if they named one. your memory of results and fixtures is out of date, never answer scores from it.)`);
   }
   if (gpaAsk) {
