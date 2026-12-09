@@ -72,12 +72,18 @@ const RATE_LIMIT_LINES = [
 
 const FAILURE_LINES = {
   cap: "i'm out of data for the month. talk later",
-  quota: 'too many of you at once. give me a minute',
+  // Each says what actually happened (the bot used to blame its network for
+  // a slow Gemini, and "too many of you" for a dropped connection).
+  quota: 'too many people asking at once 😅 give me a minute',
+  overloaded: 'too many people asking at once 😅 give me a minute',
   blocked: 'not saying that one 💀',
-  timeout: 'my network is acting up. say that again?',
+  timeout: 'my brain is lagging rn 😅 say that again in a bit',
+  offline: 'my connection dropped 📵 try me again in a few minutes',
 };
 
 const ASKED_KINDS = ['direct', 'dm', 'roast', 'find'];
+const RETRYABLE = ['timeout', 'overloaded', 'quota']; // worth one more try; offline isn't
+const RETRY_AFTER_MS = 8000;
 const UNINVITED_KINDS = ['assist', 'buttin'];
 
 const policy = createPolicy();
@@ -223,7 +229,15 @@ async function speak({ chatJid, msg, situation, withImages = false, search = fal
   const images = [...(withImages ? await whatsapp.extractImages(msg) : []), ...media];
   const thinking = think({ chatJid, situation, images, search });
   await sleep(noticeMs(isGroupJid(chatJid)));
-  const result = await thinking;
+  let result = await thinking;
+  // Gemini slow or busy: these spells usually pass within a minute, so try
+  // once more (still "typing...") before telling anyone.
+  if (!result.ok && !result.pass && RETRYABLE.includes(result.reason) && ASKED_KINDS.includes(situation.kind)) {
+    logger.info({ reason: result.reason, kind: situation.kind }, 'reply failed, trying once more');
+    await sleep(RETRY_AFTER_MS);
+    if (ASKED_KINDS.includes(situation.kind)) whatsapp.startTyping(chatJid);
+    result = await think({ chatJid, situation, images, search });
+  }
 
   if (result.pass) {
     logger.debug({ chatJid, kind: situation.kind }, 'chose to stay quiet');
@@ -697,6 +711,8 @@ const GENERATE_ERRORS = {
   busy: "i'm already making something for you, wait for that one first",
   cap: FAILURE_LINES.cap,
   quota: 'too many requests right now. try again in a minute',
+  overloaded: 'too many requests right now. try again in a minute',
+  offline: 'my connection dropped, try again in a few minutes',
   timeout: 'that took too long. try a smaller request',
   blocked: "can't make that one",
 };

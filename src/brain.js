@@ -550,7 +550,8 @@ export async function callWithFallback(
 export function reasonFor(status) {
   if (status === 429) return 'quota';
   if (status === 'timeout') return 'timeout';
-  if (status === 503 || status === 'network') return 'quota'; // "too many people at once" fits both
+  if (status === 503) return 'overloaded'; // Google: "high demand"
+  if (status === 'network') return 'offline'; // couldn't reach Google at all
   return 'api';
 }
 

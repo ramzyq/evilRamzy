@@ -2431,3 +2431,16 @@ test('booking: place in line, cancel before and during, and the line clock waits
   assert.equal(bk.queueBooking('c2@g.us', 'B', t0 + 31 * 60_000).position, 1, 'cancelled ones don\'t count in the line');
   fs.rmSync(qf, { force: true });
 });
+
+test('failures: each cause gets its own honest line, and slow/busy Gemini is worth one retry', async () => {
+  const { reasonFor } = await import('../src/brain.js');
+  assert.equal(reasonFor(429), 'quota');
+  assert.equal(reasonFor(503), 'overloaded');
+  assert.equal(reasonFor('timeout'), 'timeout');
+  assert.equal(reasonFor('network'), 'offline');
+  const src = (await import('node:fs')).readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
+  assert.match(src, /offline: 'my connection dropped/);
+  assert.match(src, /timeout: 'my brain is lagging/);
+  assert.doesNotMatch(src, /my network is acting up|too many of you at once/);
+  assert.match(src, /RETRYABLE = \['timeout', 'overloaded', 'quota'\]/);
+});
