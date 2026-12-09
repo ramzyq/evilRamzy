@@ -197,3 +197,6 @@ export function callsBotByName(text, aliases) {
     return new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}($|[^\\p{L}\\p{N}])`, 'u').test(lower);
   });
 }
+
+/** "dm me", "reply in my dm", "send it to my inbox", "tell me privately". */
+export const PRIVATE_ASK = /\b((reply|answer|send|text|message|tell|respond|drop)\s+(me\s+)?(it\s+|that\s+|this\s+)?(in|to|via|through|on|inside)\s+(my\s+)?(dm|dms|inbox|pm|private)|(dm|pm|inbox)\s+me|(in|to|into)\s+my\s+(dm|dms|inbox)|privately|in\s+private)\b/i;

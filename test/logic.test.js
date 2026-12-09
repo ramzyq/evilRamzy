@@ -2531,3 +2531,22 @@ test('live games: mixed, only or none, read from how people say it', async () =>
   assert.equal(b.liveModeOf({}), 'none');
   assert.equal((await b.tipsResult('5 odds live only', { allowLive: false })).text, b.LIVE_OFF);
 });
+
+test('booking in groups: "book it" is my slip, a reply books the slip replied to, never someone else\'s by accident', async () => {
+  const bk = await import('../src/booking.js');
+  bk._resetBooking();
+  const g = 'groupslips@g.us';
+  const slip = (n) => ({ total: n, picks: [{ home: `H${n}`, away: `A${n}`, selection: 'x', eventId: `sr:match:${n}`, marketId: '1', specifier: null, outcomeId: '1' }] });
+  bk.rememberSlip(g, slip(5), { person: 'ama@lid', messageIds: ['MSG_AMA'] });
+  bk.rememberSlip(g, slip(9), { person: 'kofi@lid', messageIds: ['MSG_KOFI'] });
+  assert.equal(bk.freshSlip(g, { person: 'ama@lid' }).total, 5, 'Ama gets her own slip, not the newer one');
+  assert.equal(bk.freshSlip(g, { person: 'ama@lid', quotedId: 'MSG_KOFI' }).total, 9, 'replying to Kofi\'s slip books that one');
+  assert.equal(bk.freshSlip(g, { person: 'yaw@lid' }), null, 'Yaw asked for nothing: nothing to book');
+  // DMs: the chat's last slip.
+  bk.rememberSlip('me@lid', slip(3));
+  assert.equal(bk.freshSlip('me@lid', { person: 'me@lid' }).total, 3);
+
+  const { PRIVATE_ASK } = await import('../src/util.js');
+  for (const t of ['evilramzy dm me the slip', 'reply me in my dm', 'send it to my inbox', 'give me 10 odds in my dm', 'tell me privately', 'pm me']) assert.ok(PRIVATE_ASK.test(t), t);
+  for (const t of ['dms are open', 'i saw it in the dm group', 'the pm said']) assert.ok(!PRIVATE_ASK.test(t), t);
+});

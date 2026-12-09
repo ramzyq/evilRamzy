@@ -52,6 +52,7 @@ import {
   messageText,
   mentionedJids,
   pick,
+  PRIVATE_ASK,
   quotedInfoOf,
   randomBetween,
   visualKind,
@@ -82,6 +83,7 @@ const FAILURE_LINES = {
 };
 
 const ASKED_KINDS = ['direct', 'dm', 'roast', 'find'];
+
 const RETRYABLE = ['timeout', 'overloaded', 'quota']; // worth one more try; offline isn't
 const RETRY_AFTER_MS = 8000;
 const UNINVITED_KINDS = ['assist', 'buttin'];
@@ -149,7 +151,9 @@ async function deliver({ chatJid, msg, result: full, kind, mention, quote = fals
     : null;
 
   // People quote-reply in busy groups, rarely in DMs.
-  const quoteFirst = quote || kind === 'roast' || (inGroup ? Math.random() < 0.6 : Math.random() < 0.1);
+  // A group message answered in DM is never quoted there (it lives in another chat).
+  const situationFromGroup = !isGroupJid(chatJid) && isGroupJid(msg.key?.remoteJid ?? '');
+  const quoteFirst = !situationFromGroup && (quote || kind === 'roast' || (inGroup ? Math.random() < 0.6 : Math.random() < 0.1));
   for (const [i, bubble] of result.bubbles.entries()) {
     // "@Tymer" written by the model becomes a real tag.
     const tagged = inGroup ? linkMentions(chatJid, bubble) : { text: bubble, mentions: [] };
@@ -166,9 +170,13 @@ async function deliver({ chatJid, msg, result: full, kind, mention, quote = fals
   // A betting slip / match breakdown: sent whole, in as many messages as it takes.
   for (const card of result.cards ?? []) {
     await sleep(bubbleGapMs());
-    for (const part of splitForWhatsApp(toWhatsAppFormat(card.text))) await whatsapp.reply(chatJid, part, { typing: false });
+    const messageIds = [];
+    for (const part of splitForWhatsApp(toWhatsAppFormat(card.text))) {
+      const sent = await whatsapp.reply(chatJid, part, { typing: false });
+      messageIds.push(sent?.key?.id);
+    }
     remember(chatJid, 'You', card.text, whatsapp.botNumbers());
-    rememberSlip(chatJid, card.slip);
+    rememberSlip(chatJid, card.slip, { person: personOf(msg), messageIds });
   }
 
   const stickerId = stickerPick ? await stickerPick : null;
@@ -199,10 +207,13 @@ async function deliver({ chatJid, msg, result: full, kind, mention, quote = fals
 
 /** "book it": the chat's last slip goes to the booking queue (see booking.js). */
 async function handleBooking({ msg, chatJid, speaker }) {
-  const entry = queueBooking(chatJid, speaker);
+  // In a group: the slip they replied to, else their own last slip (never someone else's).
+  const entry = queueBooking(chatJid, speaker, Date.now(), { person: personOf(msg), quotedId: contextInfoOf(msg)?.stanzaId ?? '' });
   const place = (n) => (n <= 1 ? 'you\'re next' : `you're ${n === 2 ? '2nd' : n === 3 ? '3rd' : `${n}th`} in line`);
   const line = !entry
-    ? 'no slip to book yet. ask me for one first (e.g. "give me a 10 odds slip")'
+    ? (isGroupJid(chatJid)
+      ? 'no slip of yours to book. reply "book bet" to the slip you want, or ask me for one first'
+      : 'no slip to book yet. ask me for one first (e.g. "give me a 10 odds slip")')
     : entry.duplicate
       ? `already on it, ${entry.status === 'booking' ? 'booking it right now' : place(entry.position)}`
       : `booking it on sportybet ⏳ ${place(entry.position)}, the code will come here (${entry.picks.length} picks). "cancel booking" to stop it`;
@@ -246,7 +257,7 @@ async function speak({ chatJid, msg, situation, withImages = false, search = fal
   if (!result.ok) {
     logger.warn({ reason: result.reason, kind: situation.kind }, 'no reply');
     const line = FAILURE_LINES[result.reason];
-    if (line && ASKED_KINDS.includes(situation.kind)) await whatsapp.reply(chatJid, line, { quoted: msg });
+    if (line && ASKED_KINDS.includes(situation.kind)) await whatsapp.reply(chatJid, line, { quoted: msg.key?.remoteJid === chatJid ? msg : undefined });
     return;
   }
   // Remember what was answered, so an edit of it can be answered again.
@@ -255,7 +266,7 @@ async function speak({ chatJid, msg, situation, withImages = false, search = fal
     const spoken = result.bubbles.join(' ');
     // Ghanaian accent unless they asked for another accent / way of saying it.
     const clip = await textToVoice(spoken, voiceStyleFrom(situation.text));
-    if (!clip.error && (await whatsapp.sendVoice(chatJid, clip, { quoted: msg }))) {
+    if (!clip.error && (await whatsapp.sendVoice(chatJid, clip, { quoted: msg.key?.remoteJid === chatJid ? msg : undefined }))) {
       remember(chatJid, 'You', `[voice note] ${spoken}`, whatsapp.botNumbers());
       if (result.links?.length) await deliver({ chatJid, msg, result: { links: result.links, bubbles: [] }, kind: situation.kind });
       return;
@@ -481,8 +492,8 @@ async function onMessage(msg) {
       whatsapp.startTyping(chatJid);
       const tips = result.tips ? await tipsResult(result.tips.args, { allowLive: isAdmin || store.liveBets(chatJid) }) : null;
       const line = result.cedi ? await cediText(result.cedi.args) : tips ? tips.text : await scoreText(result.score.args);
-      await whatsapp.reply(chatJid, line, { quoted: msg, typing: false });
-      if (tips?.slip) rememberSlip(chatJid, tips.slip);
+      const sent = await whatsapp.reply(chatJid, line, { quoted: msg, typing: false });
+      if (tips?.slip) rememberSlip(chatJid, tips.slip, { person: personOf(msg), messageIds: [sent?.key?.id] });
     }
     if (result.bookSlip) await handleBooking({ msg, chatJid, speaker });
     if (result.cancelBooking) await handleCancelBooking({ msg, chatJid });
@@ -578,6 +589,19 @@ async function onMessage(msg) {
     }
     if (BOOK_ASK.test(text)) { // never read as a new slip request; no slip -> "ask me for one first"
       await handleBooking({ msg, chatJid, speaker });
+      return;
+    }
+    // "dm me" / "reply in my dm" in a group: the answer goes to their DMs.
+    if (inGroup && config.dmEnabled && PRIVATE_ASK.test(text)) {
+      const dm = personOf(msg);
+      await whatsapp.reply(chatJid, 'check your dm 📩', { quoted: msg });
+      await speak({
+        chatJid: dm,
+        msg,
+        situation: { ...base, kind: 'dm', fromGroup: true, text },
+        search: !wantsCourseSlides(text),
+      });
+      logger.info({ chatJid }, 'answered a group message in dm');
       return;
     }
     // "make this a sticker" on / replying to a picture.
@@ -1087,6 +1111,11 @@ async function handleSticker({ msg, chatJid, prompt }) {
 
 function senderJid(msg) {
   return msg.key?.participant || msg.key?.remoteJid || '';
+}
+
+/** Who sent it, as one stable key (device suffix dropped). */
+function personOf(msg) {
+  return senderJid(msg).replace(/:\d+@/, '@');
 }
 
 async function handleRemind({ msg, chatJid, request, speaker }) {

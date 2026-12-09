@@ -22,20 +22,33 @@ const SLIP_TTL = 6 * 60 * 60_000; // "book it" works on a slip this recent
 export const WAIT_MS = 20 * 60_000; // nothing being booked and not picked up by then: give up
 export const BOOKING_MS = 45 * 60_000; // picked up, still no code by then: give up
 
-const lastSlips = new Map(); // chatJid -> { picks, total, at }
+// Slips by who asked for them: in a group, "book it" means *my* slip, and a
+// reply to a slip message means *that* slip, whoever asked for it.
+const lastSlips = new Map(); // `${chatJid}|${person}` and chatJid -> { picks, total, at }
+const slipsByMessage = new Map(); // sent message id -> slip
 
 /** "book it", "booking code", "give me the code", "load it on sporty"... */
 // Not a bare "the code": people talk about code in a study group.
 export const BOOK_ASK = /\b(book(ing)?\s*codes?|bookbet|book\s*(it|this|that|am|them|bets?|(my|the|this|that|ur|your)\s*(bets?|slip|games?|selections?|picks?))\b|(slip|sporty(bet)?)\s*code|code\s*for\s*(it|this|that|the\s*(slip|games?|bet))|load\s*(it|this|am)\s*(on|for|in)\s*sporty)/i;
 
-export function rememberSlip(chatJid, slip) {
+/** Remember a slip sent in a chat: for the person who asked, and by the ids of the messages it went out in. */
+export function rememberSlip(chatJid, slip, { person = '', messageIds = [] } = {}, now = Date.now()) {
   if (!slip?.picks?.length) return;
-  lastSlips.set(chatJid, { picks: slip.picks, total: slip.total, at: Date.now() });
+  const entry = { picks: slip.picks, total: slip.total, at: now };
+  lastSlips.set(chatJid, entry);
+  if (person) lastSlips.set(`${chatJid}|${person}`, entry);
+  for (const id of messageIds) if (id) slipsByMessage.set(id, entry);
+  for (const [id, e] of slipsByMessage) if (now - e.at > SLIP_TTL) slipsByMessage.delete(id);
 }
 
-/** The chat's last slip if it's recent and has picks SportyBet can book. */
-export function freshSlip(chatJid, now = Date.now()) {
-  const s = lastSlips.get(chatJid);
+/**
+ * The slip "book it" means, if it's recent and bookable: the one replied to,
+ * else this person's last one here, else (DMs, or nobody's own) the chat's last.
+ */
+export function freshSlip(chatJid, { person = '', quotedId = '' } = {}, now = Date.now()) {
+  const s = (quotedId && slipsByMessage.get(quotedId))
+    || (person && lastSlips.get(`${chatJid}|${person}`))
+    || (!person || !chatJid.endsWith('@g.us') ? lastSlips.get(chatJid) : null);
   if (!s || now - s.at > SLIP_TTL) return null;
   const picks = s.picks.filter((p) => p.eventId && p.marketId && p.outcomeId);
   return picks.length ? { ...s, picks } : null;
@@ -63,8 +76,8 @@ export function positionOf(entry, items = readQueue()) {
 }
 
 /** Put the chat's last slip in the queue: the entry with its place in line, or null (no slip). */
-export function queueBooking(chatJid, by = '', now = Date.now()) {
-  const slip = freshSlip(chatJid, now);
+export function queueBooking(chatJid, by = '', now = Date.now(), which = {}) {
+  const slip = freshSlip(chatJid, which, now);
   if (!slip) return null;
   const items = readQueue();
   const already = items.find((e) => e.chatJid === chatJid && e.slipAt === slip.at);
@@ -135,4 +148,5 @@ export const CANCEL_ASK = /\b(cancel|stop|terminate|abort|forget|leave)\b.*\b(bo
 
 export function _resetBooking() {
   lastSlips.clear();
+  slipsByMessage.clear();
 }
