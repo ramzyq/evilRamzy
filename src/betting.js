@@ -436,7 +436,8 @@ export function candidates({ home, away, model, book = {} }, sb = null) {
       // Ours count for less on handicaps and team goals, where a 5-game sample misleads most.
       const w = ['handicap', 'team goals', 'half goals'].includes(familyOf(s.key)) ? 0.25 : 0.4;
       const prob = ours == null ? s.sbProb : w * ours + (1 - w) * s.sbProb;
-      return { ...pick(rename(s.label), s.key, prob, s.odds, true), sporty: true };
+      const book = { eventId: s.eventId, marketId: s.marketId, specifier: s.specifier, outcomeId: s.outcomeId, market: s.market, outcome: s.outcome, sbHome: sb.home, sbAway: sb.away };
+      return { ...pick(rename(s.label), s.key, prob, s.odds, true), sporty: true, book };
     });
   } else {
     if (!model) return [];
@@ -746,21 +747,27 @@ export function analysisText(a, news = [], risk = 'balanced') {
   return lines.join('\n');
 }
 
-const SHORT_LEAGUE = { 'Champions League': 'UCL', 'Europa League': 'UEL', 'Conference League': 'UECL', 'Premier League': 'EPL' };
-
-/** A slip of picks. */
+/** A slip of picks: just the matches and the selections, then the total. */
 export function slipText(r) {
   const head = r.target ? `*${r.target}+ odds slip* 🎯` : '*slip* 🎯';
-  const lines = [`${head} (${r.picks.length} picks from ${r.scanned} matches looked at${r.sporty ? ', sportybet odds' : ''}${r.floor ? `, every pick ${pct(r.floor)}+ likely` : ''})`];
+  const lines = [head];
   r.picks.forEach(({ analysis: a, pick: x }, i) => {
-    const form = a.form ? `. form ${a.form.home.results || '?'} vs ${a.form.away.results || '?'}` : '';
-    lines.push(`${i + 1}. ${a.home.name} vs ${a.away.name} (${SHORT_LEAGUE[a.league] ?? a.league}, ${kickoff(a.date)})`);
-    lines.push(`   *${x.market}* @ ${priceOf(x)}, ${pct(x.p)}${form}`);
+    lines.push(`${i + 1}. ${a.home.name} vs ${a.away.name}: *${x.market}*`);
   });
-  lines.push(`total odds *${r.total.toFixed(2)}*, all landing about ${r.chance < 0.01 ? `1 in ${Math.round(1 / r.chance)}` : pct(r.chance)}`);
-  if (r.short) lines.push(`(only got to ${r.total.toFixed(2)} with picks that safe: not enough matches. a lower bar per pick, or risky, gets further)`);
-  if (r.sporty) lines.push('odds move: check them on sportybet when you book');
+  lines.push('', `total odds: *${r.total.toFixed(2)}*`);
+  if (r.short) lines.push(`(only got to ${r.total.toFixed(2)} with picks that safe, not enough matches)`);
+  if (r.picks.some(({ pick: x }) => x.book)) lines.push('', `want it on sportybet? just say "book it" and i'll book it for you 🎟️`);
   return lines.join('\n');
+}
+
+/** What a booking needs, per pick: names, kick-off, the selection and SportyBet's ids. */
+export function bookable(r) {
+  return {
+    total: r.total,
+    picks: r.picks.filter(({ pick: x }) => x.book).map(({ analysis: a, pick: x }) => ({
+      home: a.home.name, away: a.away.name, kickoff: a.date, league: a.league, selection: x.market, odds: x.odds, ...x.book,
+    })),
+  };
 }
 
 const ERRORS = {
@@ -779,7 +786,8 @@ export const BETTING_TOOL = {
     'Betting analysis and picks for upcoming football matches at SportyBet Ghana\'s live odds: scans the top 10 leagues and the European cups, ' +
     'checks both teams\' form, head-to-head, table and injury news, and gives probabilities and picks. Call it for any prediction, odds, tips, ' +
     'slip, accumulator, "sure odds", banker, over/under or GG question. team = one match (that team\'s next game); otherwise a slip. ' +
-    'For "a 100 odds slip" / "50+ odds" pass target_odds and it picks as many selections as it takes.',
+    'For "a 100 odds slip" / "50+ odds" pass target_odds and it picks as many selections as it takes. ' +
+    'Use the conversation: if they just talked about the games today or one competition ("today is champions league"), pass days: 1 and/or that league.',
   parameters: {
     type: 'object',
     properties: {
@@ -795,10 +803,11 @@ export const BETTING_TOOL = {
 };
 
 const NOTE =
-  'odds are sportybet ghana\'s live decimal odds. send the slip as it is (every selection with its odds, the total); ' +
+  'odds are sportybet ghana\'s live decimal odds. ' +
   'for one match give the pick and the main reason (form, h2h, injuries) in a few lines, your usual style. ' +
   'these are estimates, not sure things: say so once, briefly, and never tell anyone to bet more, chase losses or that anything is guaranteed or "sure". ' +
-  'a big-odds slip can have every pick 80%+ likely and still rarely land as a whole (the total odds are the price of all of them landing): keep the "all landing" line, never claim a high chance for the whole slip.';
+  'a big-odds slip rarely lands as a whole even with safe picks: never claim a high chance for the whole slip. ' +
+  'for a sportybet booking code they just say "book it".';
 
 /** Run a betting_tips call: { text, note } or { error }. */
 export async function bettingTool(args = {}) {
@@ -820,7 +829,7 @@ export async function bettingTool(args = {}) {
     });
     if (r.error) return { error: ERRORS[r.error](r) };
     logger.info({ league: args.league, picks: r.picks.length, risk, total: r.total }, 'slip built');
-    return { text: slipText(r), note: NOTE };
+    return { text: slipText(r), note: NOTE, slip: bookable(r) };
   } catch (err) {
     logger.warn({ err: err.message }, 'betting tool failed');
     return { error: "couldn't get the match data right now" };
@@ -860,8 +869,13 @@ export function parseTipsArgs(raw = '') {
   return out;
 }
 
-export async function tipsText(raw = '') {
+/** !tips: { text, slip? } (slip: what "book it" books). */
+export async function tipsResult(raw = '') {
   const r = await bettingTool(parseTipsArgs(raw));
-  if (r.error) return r.error;
-  return `${r.text}\n\n_estimates from form, h2h and the market, not guarantees. only stake what you can lose._`;
+  if (r.error) return { text: r.error };
+  return { text: `${r.text}\n\n_estimates, not guarantees. only stake what you can lose._`, slip: r.slip };
+}
+
+export async function tipsText(raw = '') {
+  return (await tipsResult(raw)).text;
 }

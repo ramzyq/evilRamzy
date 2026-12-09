@@ -20,7 +20,7 @@ import { hasImage, isGroupJid, jidDigits, mentionedJids, quotedInfoOf, unwrapMes
 const PUBLIC = new Set([
   'help', 'explain', 'generate', 'gen', 'make', 'style', 'learn', 'roast', 'find', 'book', 'read', 'news', 'image', 'draw', 'imagine',
   'gpa', 'cgpa', 'files', 'file', 'library',
-  'quiz', 'leaderboard', 'lb', 'stopquiz', 'remind', 'reminders', 'sticker', 'cedi', 'rate', 'convert', 'score', 'tips', 'odds', 'song', 'transcribe', 'tr', 'spicy', 'flirt', 'optout', 'optin', 'remember', 'lore', 'lessons', 'id', 'whois',
+  'quiz', 'leaderboard', 'lb', 'stopquiz', 'remind', 'reminders', 'sticker', 'cedi', 'rate', 'convert', 'score', 'tips', 'odds', 'code', 'song', 'transcribe', 'tr', 'spicy', 'flirt', 'optout', 'optin', 'remember', 'lore', 'lessons', 'id', 'whois',
 ]);
 
 /** Commands only admins can run (everyone else is told so). */
@@ -69,7 +69,7 @@ function helpText(isAdmin) {
     `${p()}song <lyrics or description> - i find the song. or reply a voice note of someone singing/humming with ${p()}song`,
     `${p()}cedi [amount currency] - today's rates (${p()}cedi 50 usd)`,
     `${p()}score [team or league] - live score, scorers, next match (${p()}score man u, ${p()}score epl table). or just ask me`,
-    `${p()}tips [team / league / number / 10 odds / safe / risky] - match analysis and picks: form, h2h, injuries, odds (${p()}tips arsenal, ${p()}tips 5, ${p()}tips 10 odds safe)`,
+    `${p()}tips [team / league / number / 10 odds / safe / risky] - match analysis and picks: form, h2h, injuries, odds (${p()}tips arsenal, ${p()}tips 5, ${p()}tips 10 odds safe). then "book it" or ${p()}code for a sportybet booking code`,
     `${p()}find <anything> / ${p()}book <title> - if you like commands`,
     `${p()}remember <thing> - save an inside joke`,
     `${p()}lore - everything i remember about this chat`,
@@ -279,6 +279,8 @@ export function handle({ msg, chatJid, text, isAdmin, senderIds }) {
     case 'tips':
     case 'odds':
       return { tips: { args: rest } };
+    case 'code':
+      return /^(cancel|stop)\b/i.test(rest) ? { cancelBooking: true } : { bookSlip: true };
 
     case 'song':
       return { song: { description: rest } };

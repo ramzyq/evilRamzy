@@ -559,7 +559,7 @@ export function reasonFor(status) {
  * linkable results]. `offset` continues the [[link:N]] numbering from
  * earlier rounds, so every number the model sees means one thing.
  */
-async function runTools(calls, offset0 = 0, situation = {}) {
+async function runTools(calls, offset0 = 0, situation = {}, cards = []) {
   const parts = [];
   const books = [];
   for (const call of calls) {
@@ -584,6 +584,16 @@ async function runTools(calls, offset0 = 0, situation = {}) {
       response = await footballTool(call.args ?? {});
     } else if (call.name === BETTING_TOOL.name) {
       response = await bettingTool(call.args ?? {});
+      // A slip is long and exact: it goes out as its own message, word for
+      // word, instead of squeezed into (and cut off in) the chat reply.
+      if (response.text) {
+        cards.push({ text: `${response.text}\n\n_estimates, not guarantees. only stake what you can lose._`, slip: response.slip ?? null });
+        response = {
+          sent_separately: response.text,
+          note: 'the text above is sent to them as its own message right after your reply, exactly as it is. do NOT list or repeat the picks. ' +
+            'write one or two short lines in your usual style (e.g. what you looked at, the total odds or the standout pick), and say once, briefly, that nothing is guaranteed.',
+        };
+      }
     } else if (call.name === GPA_TOOL.name) {
       // Grades are personal: worked out and handed back, never logged or kept.
       response = gpaTool(call.args ?? {});
@@ -610,7 +620,8 @@ async function runTools(calls, offset0 = 0, situation = {}) {
 
 /**
  * Ask the model. Resolves to one of:
- *   { ok: true, bubbles, react, sticker, links } | { pass: true } | { ok: false, reason }
+ *   { ok: true, bubbles, react, sticker, links, cards } | { pass: true } | { ok: false, reason }
+ * (cards: long tool output, e.g. a betting slip, to send as it is after the bubbles)
  * Memory notes are saved here, so callers never see them.
  */
 export async function think({ chatJid, situation, images = [], search = false }) {
@@ -620,6 +631,7 @@ export async function think({ chatJid, situation, images = [], search = false })
   let sit = situation;
   const extraContents = [];
   const bookResults = [];
+  const cards = []; // tool texts sent as they are (betting slips)
   let data;
 
   for (let round = 0; ; round += 1) {
@@ -703,7 +715,7 @@ export async function think({ chatJid, situation, images = [], search = false })
 
     // Echo the model's turn back unchanged (it may carry thought signatures),
     // then answer its calls.
-    const [responseParts, books] = await runTools(calls, bookResults.length, sit);
+    const [responseParts, books] = await runTools(calls, bookResults.length, sit, cards);
     bookResults.push(...books);
     extraContents.push(content, { role: 'user', parts: responseParts });
   }
@@ -741,8 +753,8 @@ export async function think({ chatJid, situation, images = [], search = false })
   const bubbles = await cleanBubbleLinks(out.bubbles, allowed);
   const links = linkWanted ? await keepLiveLinks(found) : [];
   if (links.length) logger.info({ links: links.length }, 'answer comes with links');
-  if (!bubbles.length && !out.react && !out.stickerWant && !links.length) return { ok: false, reason: 'empty' };
-  return { ok: true, bubbles, react: out.react, stickerWant: out.stickerWant, links };
+  if (!bubbles.length && !out.react && !out.stickerWant && !links.length && !cards.length) return { ok: false, reason: 'empty' };
+  return { ok: true, bubbles, react: out.react, stickerWant: out.stickerWant, links, cards };
 }
 
 /**

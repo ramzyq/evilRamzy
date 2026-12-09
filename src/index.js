@@ -9,7 +9,7 @@ import path from 'node:path';
 import { config, configProblems, redacted } from './config.js';
 import { logger } from './logger.js';
 import { createWhatsApp } from './whatsapp.js';
-import { askJson, describeSticker, explain, nameFor, pickSticker, readPage, recentLinesBy, remember, think, transcribe } from './brain.js';
+import { askJson, describeSticker, explain, nameFor, pickSticker, readPage, recentLinesBy, remember, splitForWhatsApp, think, toWhatsAppFormat, transcribe } from './brain.js';
 import { due, dueGroups, observe, review } from './learning.js';
 import * as commands from './commands.js';
 import { fetchPdf, looksLikePdf } from './files.js';
@@ -28,7 +28,8 @@ import { generateImage, imageGenEnabled, prepareImage, returnImageSlot, takeImag
 import { pageForPrompt, readSite, readTarget } from './web.js';
 import { cediText, liveForPrompt } from './live.js';
 import { scoreText } from './football.js';
-import { tipsText } from './betting.js';
+import { tipsResult } from './betting.js';
+import { BOOK_ASK, CANCEL_ASK, cancelBooking, expireBookings, freshSlip, hasBooking, newlyStarted, queueBooking, rememberSlip } from './booking.js';
 import { createQuiz, parseQuizArgs, QUIZ_SCHEMA, quizPrompt, validQuestions } from './quiz.js';
 import { remindersCommand, setReminder, startReminders, wantsReminder } from './reminders.js';
 import { toSticker, wantsSticker } from './stickermaker.js';
@@ -156,6 +157,14 @@ async function deliver({ chatJid, msg, result: full, kind, mention, quote = fals
     if (i < result.bubbles.length - 1) await sleep(bubbleGapMs());
   }
 
+  // A betting slip / match breakdown: sent whole, in as many messages as it takes.
+  for (const card of result.cards ?? []) {
+    await sleep(bubbleGapMs());
+    for (const part of splitForWhatsApp(toWhatsAppFormat(card.text))) await whatsapp.reply(chatJid, part, { typing: false });
+    remember(chatJid, 'You', card.text, whatsapp.botNumbers());
+    rememberSlip(chatJid, card.slip);
+  }
+
   const stickerId = stickerPick ? await stickerPick : null;
   const sticker = stickerId ? stickerFile(stickerId) : null;
   if (sticker) {
@@ -180,6 +189,29 @@ async function deliver({ chatJid, msg, result: full, kind, mention, quote = fals
       }
     }
   }
+}
+
+/** "book it": the chat's last slip goes to the booking queue (see booking.js). */
+async function handleBooking({ msg, chatJid, speaker }) {
+  const entry = queueBooking(chatJid, speaker);
+  const place = (n) => (n <= 1 ? 'you\'re next' : `you're ${n === 2 ? '2nd' : n === 3 ? '3rd' : `${n}th`} in line`);
+  const line = !entry
+    ? 'no slip to book yet. ask me for one first (e.g. "give me a 10 odds slip")'
+    : entry.duplicate
+      ? `already on it, ${entry.status === 'booking' ? 'booking it right now' : place(entry.position)}`
+      : `booking it on sportybet ⏳ ${place(entry.position)}, the code will come here (${entry.picks.length} picks). "cancel booking" to stop it`;
+  await whatsapp.reply(chatJid, line, { quoted: msg });
+  remember(chatJid, 'You', line, whatsapp.botNumbers());
+}
+
+/** "cancel booking": out of the line, or (mid-booking) marked so no code is sent. */
+async function handleCancelBooking({ msg, chatJid }) {
+  const r = cancelBooking(chatJid);
+  const line = r === 'removed' ? 'cancelled, it won\'t be booked 👍'
+    : r === 'cancelling' ? 'cancelled 👍 it was being booked, no code will be sent'
+      : 'nothing being booked for this chat';
+  await whatsapp.reply(chatJid, line, { quoted: msg });
+  remember(chatJid, 'You', line, whatsapp.botNumbers());
 }
 
 async function speak({ chatJid, msg, situation, withImages = false, search = false, mention, media = [] }) {
@@ -430,9 +462,13 @@ async function onMessage(msg) {
     if (result.cedi || result.score || result.tips) {
       void whatsapp.markRead(msg);
       whatsapp.startTyping(chatJid);
-      const line = result.cedi ? await cediText(result.cedi.args) : result.tips ? await tipsText(result.tips.args) : await scoreText(result.score.args);
+      const tips = result.tips ? await tipsResult(result.tips.args) : null;
+      const line = result.cedi ? await cediText(result.cedi.args) : tips ? tips.text : await scoreText(result.score.args);
       await whatsapp.reply(chatJid, line, { quoted: msg, typing: false });
+      if (tips?.slip) rememberSlip(chatJid, tips.slip);
     }
+    if (result.bookSlip) await handleBooking({ msg, chatJid, speaker });
+    if (result.cancelBooking) await handleCancelBooking({ msg, chatJid });
     if (result.sendFile) await sendLibraryFile({ msg, chatJid, id: result.sendFile.id });
     if (result.gpa) {
       const g = gate(ids, speaker, isAdmin, chatJid);
@@ -516,6 +552,15 @@ async function onMessage(msg) {
     // "remind me to ... friday 6pm": set it.
     if (wantsReminder(text)) {
       await handleRemind({ msg, chatJid, request: text, speaker });
+      return;
+    }
+    // "book it" after a betting slip: queue it for a SportyBet booking code.
+    if (CANCEL_ASK.test(text) && hasBooking(chatJid)) {
+      await handleCancelBooking({ msg, chatJid });
+      return;
+    }
+    if (BOOK_ASK.test(text) && freshSlip(chatJid)) {
+      await handleBooking({ msg, chatJid, speaker });
       return;
     }
     // "make this a sticker" on / replying to a picture.
@@ -1243,6 +1288,19 @@ async function main() {
     if (left.length) fs.writeFileSync(outboxPath, JSON.stringify(left));
     else fs.rmSync(outboxPath, { force: true });
   }, 5000).unref();
+  // Booking requests nobody finished in time: tell the chat, don't leave them waiting.
+  setInterval(async () => {
+    for (const e of newlyStarted()) {
+      const line = `on it now ⏳ booking your ${e.picks.length} picks`;
+      await whatsapp.reply(e.chatJid, line, { typing: false });
+      remember(e.chatJid, 'You', line, whatsapp.botNumbers());
+    }
+    for (const e of expireBookings()) {
+      const line = "couldn't get the booking code this time 😕 add the picks on sportybet yourself for now";
+      await whatsapp.reply(e.chatJid, line, { typing: false });
+      remember(e.chatJid, 'You', line, whatsapp.botNumbers());
+    }
+  }, 10_000).unref();
   // Quiet groups still get a daily style review once enough messages came in.
   setInterval(() => {
     for (const jid of dueGroups()) if (store.groupLearns(jid)) void reviewGroup(jid);

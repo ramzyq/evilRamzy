@@ -159,7 +159,10 @@ export function toEvent(e, tournament) {
     const odds = Number(o.odds);
     if (!o.isActive && o.isActive !== undefined) return;
     if (!Number.isFinite(odds) || odds <= 1) return;
-    selections.push({ key, label, odds, sbProb: Number(o.probability) || 1 / odds, marketId: String(m.id), specifier: m.specifier ?? null, outcomeId: String(o.id) });
+    selections.push({
+      key, label, odds, sbProb: Number(o.probability) || 1 / odds,
+      eventId: e.eventId, marketId: String(m.id), specifier: m.specifier ?? null, outcomeId: String(o.id), market: m.desc ?? '', outcome: o.desc ?? '',
+    });
   };
   for (const m of e.markets ?? []) {
     if (m.status !== undefined && m.status !== 0) continue;
@@ -179,23 +182,45 @@ export function toEvent(e, tournament) {
   };
 }
 
-/** Upcoming events of one tournament (cached; [] on any failure). */
+const STALE_OK = 2 * 60 * 60_000; // old odds beat no match at all when SportyBet is slow
+
+async function fetchPage(tournament, pageSize, pageNum) {
+  const url = `${API}?sportId=${encodeURIComponent('sr:sport:1')}&marketId=${encodeURIComponent(MARKETS)}` +
+    `&pageSize=${pageSize}&pageNum=${pageNum}&option=1&tournamentId=${encodeURIComponent(tournament)}&_t=${Date.now()}`;
+  const resp = await fetch(url, { headers: { 'user-agent': UA, accept: 'application/json' }, signal: AbortSignal.timeout(15_000) });
+  if (!resp.ok) throw new Error(`status ${resp.status}`);
+  const data = await resp.json();
+  if (data.bizCode !== 10000) throw new Error(`bizCode ${data.bizCode}`);
+  return { total: Number(data.data?.totalNum) || 0, events: (data.data?.tournaments ?? []).flatMap((t) => (t.events ?? []).map((e) => toEvent(e, tournament))) };
+}
+
+/**
+ * Upcoming events of one tournament (cached). One big page first; if
+ * SportyBet times out on that (it did, a 504 on the Champions League with
+ * ~20 markets per match), small pages instead; if that fails too, the last
+ * odds we had (up to 2 hours old) rather than leaving the competition out.
+ */
 export async function tournamentEvents(tournament) {
   const hit = cache.get(tournament);
   if (hit && Date.now() - hit.at < TTL) return hit.events;
-  const url = `${API}?sportId=${encodeURIComponent('sr:sport:1')}&marketId=${encodeURIComponent(MARKETS)}` +
-    `&pageSize=100&pageNum=1&option=1&tournamentId=${encodeURIComponent(tournament)}&_t=${Date.now()}`;
   try {
-    const resp = await fetch(url, { headers: { 'user-agent': UA, accept: 'application/json' }, signal: AbortSignal.timeout(12_000) });
-    if (!resp.ok) throw new Error(`status ${resp.status}`);
-    const data = await resp.json();
-    if (data.bizCode !== 10000) throw new Error(`bizCode ${data.bizCode}`);
-    const events = (data.data?.tournaments ?? []).flatMap((t) => (t.events ?? []).map((e) => toEvent(e, tournament)));
+    const { events } = await fetchPage(tournament, 100, 1);
     cache.set(tournament, { at: Date.now(), events });
     return events;
   } catch (err) {
-    logger.warn({ err: err.message, tournament }, 'sportybet fetch failed');
-    return [];
+    logger.warn({ err: err.message, tournament }, 'sportybet fetch failed, trying small pages');
+  }
+  try {
+    const first = await fetchPage(tournament, 10, 1);
+    const pages = Math.min(10, Math.ceil(first.total / 10));
+    const rest = [];
+    for (let n = 2; n <= pages; n += 1) rest.push(...(await fetchPage(tournament, 10, n)).events);
+    const events = [...first.events, ...rest];
+    cache.set(tournament, { at: Date.now(), events });
+    return events;
+  } catch (err) {
+    logger.warn({ err: err.message, tournament, stale: Boolean(hit) }, 'sportybet fetch failed');
+    return hit && Date.now() - hit.at < STALE_OK ? hit.events : [];
   }
 }
 

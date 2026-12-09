@@ -2355,3 +2355,79 @@ test('betting: a big-odds slip keeps every pick above the chance floor and mixes
   assert.ok(Math.max(...Object.values(counts)) <= b.FAMILY_CAP, JSON.stringify(counts));
   assert.deepEqual(b.parseTipsArgs('100 odds 80%'), { min_chance: 0.8, target_odds: 100 });
 });
+
+test('slip text: just matches and selections, no form or percentages; booking ids kept', async () => {
+  const b = await import('../src/betting.js');
+  const book = { eventId: 'sr:match:1', marketId: '10', specifier: null, outcomeId: '9', market: 'Double Chance', outcome: 'Home or Draw', sbHome: 'Man City', sbAway: 'Chelsea' };
+  const r = {
+    target: 10, total: 10.5, short: false,
+    picks: [{ analysis: { home: { name: 'Manchester City' }, away: { name: 'Chelsea' }, date: '2030-01-01T17:30Z', league: 'Premier League', form: { home: { results: 'WWWWW' }, away: { results: 'LLLLL' } } }, pick: { market: 'Manchester City or draw (1X)', p: 0.86, odds: 1.2, book } }],
+  };
+  const text = b.slipText(r);
+  assert.match(text, /1\. Manchester City vs Chelsea: \*Manchester City or draw \(1X\)\*/);
+  assert.match(text, /total odds: \*10\.50\*/);
+  assert.match(text, /just say "book it" and i'll book it for you/);
+  assert.doesNotMatch(text, /%|form|WWWWW|@/);
+  const slip = b.bookable(r);
+  assert.deepEqual(slip.picks[0], { home: 'Manchester City', away: 'Chelsea', kickoff: '2030-01-01T17:30Z', league: 'Premier League', selection: 'Manchester City or draw (1X)', odds: 1.2, ...book });
+});
+
+test('booking: "book it" queues the chat\'s last slip once, and stale requests expire', async () => {
+  const bk = await import('../src/booking.js');
+  bk._resetBooking();
+  for (const t of ['book it', 'booking code pls', 'send the sportybet code', 'evilramzy book this slip', 'load it on sporty']) assert.ok(bk.BOOK_ASK.test(t), t);
+  for (const t of ['the code is not running', 'i need to book a room', 'which book should i read']) assert.ok(!bk.BOOK_ASK.test(t), t);
+
+  const chat = 'booktest@g.us';
+  assert.equal(bk.queueBooking(chat, 'Ama'), null, 'nothing to book yet');
+  bk.rememberSlip(chat, { total: 5.2, picks: [{ home: 'A', away: 'B', selection: 'over 1.5 goals', eventId: 'sr:match:9', marketId: '18', specifier: 'total=1.5', outcomeId: '12' }] });
+  const entry = bk.queueBooking(chat, 'Ama');
+  assert.equal(entry.status, 'waiting');
+  assert.equal(entry.picks.length, 1);
+  assert.ok(bk.queueBooking(chat, 'Ama').duplicate, 'asking twice is one request');
+  assert.equal(bk.readQueue().filter((e) => e.chatJid === chat).length, 1);
+  assert.deepEqual(bk.expireBookings(entry.at + 60_000), []);
+  const gone = bk.expireBookings(entry.at + bk.WAIT_MS + 1);
+  assert.equal(gone.length, 1);
+  assert.equal(bk.readQueue().length, 0);
+});
+
+test('booking: place in line, cancel before and during, and the line clock waits for a booking in progress', async () => {
+  const bk = await import('../src/booking.js');
+  bk._resetBooking();
+  const slip = (n) => ({ total: 20, picks: [{ home: `H${n}`, away: `A${n}`, selection: 'over 1.5 goals', eventId: `sr:match:${n}`, marketId: '18', specifier: 'total=1.5', outcomeId: '12' }] });
+  bk.rememberSlip('c1@g.us', slip(1));
+  bk.rememberSlip('c2@g.us', slip(2));
+  bk.rememberSlip('c3@g.us', slip(3));
+  const t0 = Date.now();
+  const e1 = bk.queueBooking('c1@g.us', 'A', t0);
+  const e2 = bk.queueBooking('c2@g.us', 'B', t0 + 1);
+  const e3 = bk.queueBooking('c3@g.us', 'C', t0 + 2);
+  assert.deepEqual([e1.position, e2.position, e3.position], [1, 2, 3]);
+
+  for (const t of ['cancel booking', 'cancel', 'stop the booking', 'forget it', 'evilramzy cancel the slip']) assert.ok(bk.CANCEL_ASK.test(t), t);
+  assert.ok(!bk.CANCEL_ASK.test('can you check the code'));
+
+  assert.equal(bk.cancelBooking('c3@g.us'), 'removed');
+  assert.equal(bk.hasBooking('c3@g.us'), false);
+  assert.equal(bk.cancelBooking('c3@g.us'), null);
+
+  // c1 is being booked (what scripts/booking.mjs start does).
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { config } = await import('../src/config.js');
+  const qf = path.join(config.dataDir, 'booking-queue.json');
+  const q = JSON.parse(fs.readFileSync(qf, 'utf8')).map((e) => (e.id === e1.id ? { ...e, status: 'booking', startedAt: t0 + 5 } : e));
+  fs.writeFileSync(qf, JSON.stringify(q));
+  assert.equal(bk.newlyStarted().length, 1);
+  assert.equal(bk.newlyStarted().length, 0, 'announced once');
+
+  // 30 minutes on: c2 has waited past WAIT_MS, but c1 is still being booked, so c2 stays.
+  assert.deepEqual(bk.expireBookings(t0 + 30 * 60_000), []);
+  assert.equal(bk.queueBooking('c2@g.us', 'B', t0 + 30 * 60_000).position, 2);
+
+  assert.equal(bk.cancelBooking('c1@g.us'), 'cancelling', 'mid-booking: marked, not dropped');
+  assert.equal(bk.hasBooking('c1@g.us'), false);
+  assert.equal(bk.queueBooking('c2@g.us', 'B', t0 + 31 * 60_000).position, 1, 'cancelled ones don\'t count in the line');
+  fs.rmSync(qf, { force: true });
+});
