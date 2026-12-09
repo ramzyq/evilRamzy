@@ -151,7 +151,7 @@ const cache = new Map(); // tournament -> { at, events }
  * Each selection: { key, label, odds, sbProb, marketId, specifier, outcomeId }
  * (key: see outcomeKey).
  */
-export function toEvent(e, tournament) {
+export function toEvent(e, tournament, { live = false } = {}) {
   const home = e.homeTeamName;
   const away = e.awayTeamName;
   const selections = [];
@@ -168,7 +168,8 @@ export function toEvent(e, tournament) {
     if (m.status !== undefined && m.status !== 0) continue;
     for (const o of m.outcomes ?? []) {
       const k = outcomeKey(m.id, m.specifier, o.desc, home, away);
-      if (k) add(m, o, k.key, k.label);
+      // In play, market 8 is "next goal", not "first goal".
+      if (k && !(live && k.key.startsWith('first:'))) add(m, o, k.key, k.label);
     }
   }
   return {
@@ -179,6 +180,7 @@ export function toEvent(e, tournament) {
     league: TOURNAMENTS[tournament]?.name ?? e.sport?.category?.tournament?.name ?? '',
     tournament,
     selections,
+    ...(live ? { live: true, minute: String(e.playedSeconds ?? '').split(':')[0], score: String(e.setScore ?? '').replace(':', '-') } : {}),
   };
 }
 
@@ -231,6 +233,35 @@ export async function upcomingEvents(tournaments = Object.keys(TOURNAMENTS), day
   return lists.flat()
     .filter((e) => e.start > Date.now() + 5 * 60_000 && e.start < until && e.selections.length)
     .sort((a, b) => a.start - b.start);
+}
+
+const LIVE_API = 'https://www.sportybet.com/api/gh/factsCenter/liveOrPrematchEvents';
+const LIVE_TTL = 30_000; // live odds move every few seconds
+const LIVE_LAST_MINUTE = 80; // later than this, prices are tiny or suspended
+let liveCache = { at: 0, events: [] };
+
+/**
+ * Matches being played now in `tournaments` (default: the top 10 leagues and
+ * the European cups), with SportyBet's live odds and probabilities, score
+ * and minute. [] on any failure.
+ */
+export async function liveEvents(tournaments = Object.keys(TOURNAMENTS)) {
+  if (Date.now() - liveCache.at > LIVE_TTL) {
+    try {
+      const url = `${LIVE_API}?sportId=${encodeURIComponent('sr:sport:1')}&_t=${Date.now()}`;
+      const resp = await fetch(url, { headers: { 'user-agent': UA, accept: 'application/json' }, signal: AbortSignal.timeout(15_000) });
+      if (!resp.ok) throw new Error(`status ${resp.status}`);
+      const data = await resp.json();
+      if (data.bizCode !== 10000) throw new Error(`bizCode ${data.bizCode}`);
+      const events = (Array.isArray(data.data) ? data.data : []).flatMap((t) => (t.events ?? []).map((e) => toEvent(e, t.id, { live: true })));
+      liveCache = { at: Date.now(), events };
+    } catch (err) {
+      logger.warn({ err: err.message }, 'sportybet live fetch failed');
+      return [];
+    }
+  }
+  const wanted = new Set(tournaments);
+  return liveCache.events.filter((e) => wanted.has(e.tournament) && e.selections.length && Number(e.minute) < LIVE_LAST_MINUTE);
 }
 
 // --- matching SportyBet's names to ESPN's -----------------------------------------------

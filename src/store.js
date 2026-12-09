@@ -75,6 +75,8 @@ export const store = {
   spicyOptedOut: (ids) => ids.some((d) => state.noSpicy.includes(d)),
   flirtOptedOut: (ids) => ids.some((d) => state.noFlirt.includes(d)),
   groupSpicy: (jid) => group(jid).spicy !== false,
+  // Live (in-play) games in betting slips: off unless an admin turns them on for the chat.
+  liveBets: (jid) => group(jid).liveBets === true,
   groupLearns: (jid) => group(jid).learn !== false,
   learnOptedOut: (ids) => ids.some((d) => state.noLearn.includes(d)),
   wasIntroduced: (jid) => state.introduced.includes(jid),

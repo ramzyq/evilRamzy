@@ -439,7 +439,10 @@ async function onMessage(msg) {
       }
     : null;
   const creator = !nemesis && ids.some((d) => config.creatorNumbers.includes(d));
-  const base = { speaker, text, quoted: quotedCtx, visual, roastLevel: store.roastLevel(chatJid), creator, ...flagsFor(chatJid, ids) };
+  const base = {
+    speaker, text, quoted: quotedCtx, visual, roastLevel: store.roastLevel(chatJid), creator, ...flagsFor(chatJid, ids),
+    liveOk: isAdmin || store.liveBets(chatJid), // live games in betting slips: the admin's call
+  };
 
   // --- Commands (never from the nemesis) -----------------------------------
   if (!nemesis && text.startsWith(config.commandPrefix)) {
@@ -476,7 +479,7 @@ async function onMessage(msg) {
     if (result.cedi || result.score || result.tips) {
       void whatsapp.markRead(msg);
       whatsapp.startTyping(chatJid);
-      const tips = result.tips ? await tipsResult(result.tips.args) : null;
+      const tips = result.tips ? await tipsResult(result.tips.args, { allowLive: isAdmin || store.liveBets(chatJid) }) : null;
       const line = result.cedi ? await cediText(result.cedi.args) : tips ? tips.text : await scoreText(result.score.args);
       await whatsapp.reply(chatJid, line, { quoted: msg, typing: false });
       if (tips?.slip) rememberSlip(chatJid, tips.slip);

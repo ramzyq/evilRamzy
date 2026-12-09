@@ -15,7 +15,7 @@
 import { logger } from './logger.js';
 import { findTeam, getJson, kickoff, leagueSlug, teamMatchList, toMatch } from './football.js';
 import { searchNews } from './news.js';
-import { TOURNAMENTS, findFixture, tournamentForSlug, upcomingEvents } from './sportybet.js';
+import { TOURNAMENTS, findFixture, liveEvents, tournamentForSlug, upcomingEvents } from './sportybet.js';
 
 const ESPN = 'https://site.api.espn.com/apis/site/v2/sports/soccer';
 const SUMMARY_TTL = 20 * 60_000; // odds move, so not too long
@@ -469,7 +469,13 @@ export function candidates({ home, away, model, book = {} }, sb = null) {
 export function sportyOnly(ev) {
   const home = { name: ev.home };
   const away = { name: ev.away };
-  return { home, away, league: ev.league, date: new Date(ev.start).toISOString(), modelled: false, sb: ev, form: null, picks: candidates({ home, away, model: null }, ev) };
+  // Live matches land here too: SportyBet's in-play probabilities already
+  // know the score and the minute; our pre-match numbers don't.
+  return {
+    home, away, league: ev.league, date: new Date(ev.start).toISOString(), modelled: false, sb: ev, form: null,
+    live: ev.live ? { minute: ev.minute, score: ev.score } : null,
+    picks: candidates({ home, away, model: null }, ev),
+  };
 }
 
 const RISK = {
@@ -525,7 +531,8 @@ export function chooseForTarget(analyses, target, risk = 'balanced', maxLegs = M
       .map((x) => ({ x, cost: -Math.log(x.p) / Math.log(x.odds) }))
       .sort((a, b) => a.cost - b.cost);
     return pool.length ? { analysis, pool, cost: pool[0].cost } : null;
-  }).filter(Boolean).sort((a, b) => a.cost - b.cost);
+  // Live games are only here when someone asked for them: they go first.
+  }).filter(Boolean).sort((a, b) => Number(Boolean(b.analysis.live)) - Number(Boolean(a.analysis.live)) || a.cost - b.cost);
 
   const chosen = [];
   const used = new Map(); // family -> count
@@ -652,14 +659,18 @@ export async function matchFor(teamName) {
  * { picks: [{ analysis, pick }], total, chance, scanned, short } or { error }.
  * With targetOdds: as many selections as it takes to reach it.
  */
-export async function slip({ league = '', count = 3, risk = 'balanced', targetOdds = 0, days = 0, minChance = null } = {}) {
+export async function slip({ league = '', count = 3, risk = 'balanced', targetOdds = 0, days = 0, minChance = null, includeLive = false } = {}) {
   const slug = league ? leagueSlug(league) : null;
   if (league && !slug) return { error: 'no_league', name: league };
   const tids = slug ? [tournamentForSlug(slug)].filter(Boolean) : Object.keys(TOURNAMENTS);
   // One league plays once or twice a week: look further ahead for it.
   const span = days || (slug ? 4 : targetOdds > 30 ? 3 : 2);
   const slugs = slug ? [slug] : tids.map((t) => TOURNAMENTS[t].espn);
-  const [events, espn] = await Promise.all([tids.length ? upcomingEvents(tids, span) : [], upcoming({ slugs, days: span })]);
+  const [events, espn, live] = await Promise.all([
+    tids.length ? upcomingEvents(tids, span) : [],
+    upcoming({ slugs, days: span }),
+    includeLive && tids.length ? liveEvents(tids) : [],
+  ]);
 
   let analysed;
   if (events.length) {
@@ -677,7 +688,7 @@ export async function slip({ league = '', count = 3, risk = 'balanced', targetOd
       return a ? { ...a, league: a.league || m.league } : null;
     });
   }
-  analysed = analysed.filter((a) => a?.picks?.length);
+  analysed = [...live.map(sportyOnly), ...analysed].filter((a) => a?.picks?.length);
   if (!analysed.length) return { error: 'no_fixtures', league };
 
   const floor = minChance ?? (targetOdds > 1 ? DEFAULT_MIN_CHANCE : 0);
@@ -686,12 +697,13 @@ export async function slip({ league = '', count = 3, risk = 'balanced', targetOd
     chosen = chooseForTarget(analysed, targetOdds, risk, MAX_LEGS, floor);
     const reached = chosen.reduce((t, x) => t * x.pick.odds, 1) >= targetOdds;
     // Not enough matches in the window for picks that safe: look further ahead.
-    if (!reached && !days && span < 4) return slip({ league, count, risk, targetOdds, days: 4, minChance });
+    if (!reached && !days && span < 4) return slip({ league, count, risk, targetOdds, days: 4, minChance, includeLive });
   } else {
     chosen = analysed
       .map((analysis) => ({ analysis, pick: bestPick({ ...analysis, picks: analysis.picks.filter((x) => x.p >= floor) }, risk) }))
       .filter((x) => x.pick)
-      .sort((a, b) => b.pick.p + Math.max(0, b.pick.edge) * 0.5 - (a.pick.p + Math.max(0, a.pick.edge) * 0.5))
+      .sort((a, b) => Number(Boolean(b.analysis.live)) - Number(Boolean(a.analysis.live))
+        || b.pick.p + Math.max(0, b.pick.edge) * 0.5 - (a.pick.p + Math.max(0, a.pick.edge) * 0.5))
       .slice(0, clamp(Math.round(count) || 3, 1, MAX_PICKS));
   }
   chosen.sort((a, b) => (a.analysis.date < b.analysis.date ? -1 : 1));
@@ -749,13 +761,16 @@ export function analysisText(a, news = [], risk = 'balanced') {
 
 /** A slip of picks: just the matches and the selections, then the total. */
 export function slipText(r) {
-  const head = r.target ? `*${r.target}+ odds slip* 🎯` : '*slip* 🎯';
+  // Only claim the target when it was reached.
+  const head = r.target && !r.short ? `*${r.target}+ odds slip* 🎯` : '*slip* 🎯';
   const lines = [head];
   r.picks.forEach(({ analysis: a, pick: x }, i) => {
-    lines.push(`${i + 1}. ${a.home.name} vs ${a.away.name}: *${x.market}*`);
+    const now = a.live ? ` (🔴 live ${a.live.minute}', ${a.live.score})` : '';
+    lines.push(`${i + 1}. ${a.home.name} vs ${a.away.name}${now}: *${x.market}*`);
   });
-  lines.push('', `total odds: *${r.total.toFixed(2)}*`);
-  if (r.short) lines.push(`(only got to ${r.total.toFixed(2)} with picks that safe, not enough matches)`);
+  lines.push('', `total odds: *${r.total.toFixed(2)}*${r.sporty ? '' : ' (estimated)'}`);
+  if (r.short) lines.push(`(asked for ${r.target}, but there aren't enough matches for picks that safe: this is as far as it goes)`);
+  if (!r.sporty) lines.push(`(couldn't reach sportybet just now, so these odds are estimates and it can't be booked)`);
   if (r.picks.some(({ pick: x }) => x.book)) lines.push('', `want it on sportybet? just say "book it" and i'll book it for you 🎟️`);
   return lines.join('\n');
 }
@@ -794,6 +809,7 @@ export const BETTING_TOOL = {
       team: { type: 'string', description: 'a team, for a full breakdown of its next match ("arsenal", "man u").' },
       league: { type: 'string', description: 'only scan this league or cup ("premier league", "champions league").' },
       picks: { type: 'number', description: 'how many selections they want (default 3, max 10). leave out when target_odds is given.' },
+      include_live: { type: 'boolean', description: 'true only if they asked for live / in-play games to be included.' },
       target_odds: { type: 'number', description: 'total odds the slip must reach ("100 odds", "50+ odds", "5 odds"). every selection stays 80%+ likely unless min_chance says otherwise.' },
       min_chance: { type: 'number', description: 'lowest chance each selection may have, 0-1 ("each pick at least 80%" = 0.8). default 0.8 for target-odds slips.' },
       risk: { type: 'string', enum: ['safe', 'balanced', 'risky'], description: 'safe = many low-odds picks; risky = fewer big-odds picks. default balanced.' },
@@ -810,7 +826,9 @@ const NOTE =
   'for a sportybet booking code they just say "book it".';
 
 /** Run a betting_tips call: { text, note } or { error }. */
-export async function bettingTool(args = {}) {
+export const LIVE_OFF = 'live games are off here. only the admin can turn them on';
+
+export async function bettingTool(args = {}, { allowLive = false } = {}) {
   const risk = RISK[args.risk] ? args.risk : 'balanced';
   try {
     if (args.team) {
@@ -825,11 +843,14 @@ export async function bettingTool(args = {}) {
       risk,
       targetOdds: clamp(Number(args.target_odds) || 0, 0, 100_000),
       days: args.days ? clamp(Number(args.days) || 2, 1, 4) : 0,
+      // Live games only where the admin allows them (or it's the admin asking).
+      includeLive: Boolean(args.include_live) && allowLive,
       minChance: args.min_chance ? clamp(Number(args.min_chance) > 1 ? Number(args.min_chance) / 100 : Number(args.min_chance), 0.3, 0.95) : null,
     });
     if (r.error) return { error: ERRORS[r.error](r) };
-    logger.info({ league: args.league, picks: r.picks.length, risk, total: r.total }, 'slip built');
-    return { text: slipText(r), note: NOTE, slip: bookable(r) };
+    logger.info({ league: args.league, picks: r.picks.length, risk, total: r.total, live: r.picks.filter((x) => x.analysis.live).length }, 'slip built');
+    const blocked = args.include_live && !allowLive ? ` they asked for live games, but ${LIVE_OFF}: tell them briefly, the slip has only upcoming games.` : '';
+    return { text: slipText(r), note: NOTE + blocked, slip: bookable(r) };
   } catch (err) {
     logger.warn({ err: err.message }, 'betting tool failed');
     return { error: "couldn't get the match data right now" };
@@ -840,6 +861,10 @@ export async function bettingTool(args = {}) {
 export function parseTipsArgs(raw = '') {
   let text = ` ${String(raw).toLowerCase()} `;
   const out = {};
+  if (/\b(live|in-?play)\b/.test(text)) {
+    out.include_live = true;
+    text = text.replace(/\b(live|in-?play)\b/g, ' ');
+  }
   const risk = text.match(/\b(safe|balanced|risky)\b/);
   if (risk) {
     out.risk = risk[1];
@@ -870,8 +895,10 @@ export function parseTipsArgs(raw = '') {
 }
 
 /** !tips: { text, slip? } (slip: what "book it" books). */
-export async function tipsResult(raw = '') {
-  const r = await bettingTool(parseTipsArgs(raw));
+export async function tipsResult(raw = '', { allowLive = false } = {}) {
+  const args = parseTipsArgs(raw);
+  if (args.include_live && !allowLive) return { text: LIVE_OFF };
+  const r = await bettingTool(args, { allowLive });
   if (r.error) return { text: r.error };
   return { text: `${r.text}\n\n_estimates, not guarantees. only stake what you can lose._`, slip: r.slip };
 }

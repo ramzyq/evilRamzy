@@ -24,7 +24,7 @@ const PUBLIC = new Set([
 ]);
 
 /** Commands only admins can run (everyone else is told so). */
-const ADMIN_ONLY = new Set(['forget', 'unlearn', 'chaos', 'roastmode', 'spicymode', 'intro', 'off', 'on', 'mute', 'unmute', 'status']);
+const ADMIN_ONLY = new Set(['forget', 'unlearn', 'chaos', 'roastmode', 'spicymode', 'livebets', 'intro', 'off', 'on', 'mute', 'unmute', 'status']);
 
 const CHAOS_LABELS = {
   0: 'chilled (only talks when called)',
@@ -89,6 +89,7 @@ function helpText(isAdmin) {
       `${p()}roastmode 0-3 - how hard i roast in this chat (off / mild / normal / savage)`,
       `${p()}learn on / off / reset - learning this group's style (reset forgets it)`,
       `${p()}spicymode on/off - 18+ in this group (on by default)`,
+      `${p()}livebets on/off - live (in-play) games in betting slips in this chat (off by default; your own requests can always ask for them)`,
       `${p()}library on/off - keep files posted here for ${p()}files (on by default). ${p()}files delete <number> removes one`,
       `${p()}forget <number> - delete a memory (numbers from ${p()}lore)`,
       `${p()}unlearn <number> - drop a learned correction (numbers from ${p()}lessons)`,
@@ -372,6 +373,14 @@ export function handle({ msg, chatJid, text, isAdmin, senderIds }) {
       }
       store.setGroup(chatJid, { roast: level });
       return `roasting ${here} set to ${level}: ${ROAST_LABELS[level]}`;
+    }
+
+    case 'livebets': {
+      const v = onOff(cmd.args[0]);
+      const here = inGroup ? 'in here' : 'in this chat';
+      if (v === null) return `live games in slips ${here}: ${store.liveBets(chatJid) ? 'on' : 'off'}. ${p()}livebets on / off`;
+      store.setGroup(chatJid, { liveBets: v });
+      return v ? `live games can go in slips ${here} now ⚽🔴 (when someone asks for them)` : `no live games in slips ${here}`;
     }
 
     case 'spicymode': {

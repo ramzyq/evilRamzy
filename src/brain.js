@@ -584,7 +584,8 @@ async function runTools(calls, offset0 = 0, situation = {}, cards = []) {
     } else if (call.name === FOOTBALL_TOOL.name) {
       response = await footballTool(call.args ?? {});
     } else if (call.name === BETTING_TOOL.name) {
-      response = await bettingTool(call.args ?? {});
+      // Live games: only where the admin allowed them, or the admin is asking.
+      response = await bettingTool(call.args ?? {}, { allowLive: Boolean(situation.liveOk) });
       // A slip is long and exact: it goes out as its own message, word for
       // word, instead of squeezed into (and cut off in) the chat reply.
       if (response.text) {

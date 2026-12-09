@@ -2444,3 +2444,45 @@ test('failures: each cause gets its own honest line, and slow/busy Gemini is wor
   assert.doesNotMatch(src, /my network is acting up|too many of you at once/);
   assert.match(src, /RETRYABLE = \['timeout', 'overloaded', 'quota'\]/);
 });
+
+test('slip text: a missed target and an unreachable SportyBet are said plainly', async () => {
+  const b = await import('../src/betting.js');
+  const pick = { analysis: { home: { name: 'Liverpool' }, away: { name: 'FC Porto' } }, pick: { market: 'Liverpool over 0.5 goals', odds: 1.2 } };
+  const text = b.slipText({ target: 15, total: 4.29, short: true, sporty: false, picks: [pick] });
+  assert.doesNotMatch(text, /15\+ odds slip/);
+  assert.match(text, /total odds: \*4\.29\* \(estimated\)/);
+  assert.match(text, /asked for 15/);
+  assert.match(text, /couldn't reach sportybet/);
+  assert.doesNotMatch(text, /book it/);
+});
+
+test('live games: off by default, the admin turns them on, and they show the minute and score', async () => {
+  const b = await import('../src/betting.js');
+  assert.deepEqual(b.parseTipsArgs('10 odds live'), { include_live: true, target_odds: 10 });
+  assert.equal((await b.tipsResult('5 odds live', { allowLive: false })).text, b.LIVE_OFF);
+
+  const { store } = await import('../src/store.js');
+  assert.equal(store.liveBets('livetest@g.us'), false, 'off by default');
+  const { handle } = await import('../src/commands.js');
+  const call = (text, isAdmin) => handle({ msg: {}, chatJid: 'livetest@g.us', text, isAdmin, senderIds: ['1'] });
+  assert.match(String(call('!livebets on', false)?.reply ?? call('!livebets on', false)), /admin/i);
+  assert.equal(store.liveBets('livetest@g.us'), false, 'non-admins cannot switch it on');
+  call('!livebets on', true);
+  assert.equal(store.liveBets('livetest@g.us'), true);
+  call('!livebets off', true);
+  assert.equal(store.liveBets('livetest@g.us'), false);
+
+  const { toEvent } = await import('../src/sportybet.js');
+  const ev = toEvent({
+    eventId: 'sr:match:5', homeTeamName: 'Betis', awayTeamName: 'Como', estimateStartTime: 1, playedSeconds: '41:10', setScore: '1:0',
+    markets: [
+      { id: '1', status: 0, outcomes: [{ id: '1', desc: 'Home', odds: '1.5', probability: '0.62', isActive: 1 }] },
+      { id: '8', status: 0, specifier: 'goalnr=2', outcomes: [{ id: '6', desc: 'Home', odds: '2.1', probability: '0.45', isActive: 1 }] },
+    ],
+  }, 'sr:tournament:7', { live: true });
+  assert.deepEqual([ev.live, ev.minute, ev.score], [true, '41', '1-0']);
+  assert.deepEqual(ev.selections.map((s) => s.key), ['home'], 'in play, market 8 is the next goal: left out');
+  const a = b.sportyOnly(ev);
+  const text = b.slipText({ total: 1.5, sporty: true, picks: [{ analysis: a, pick: a.picks[0] }] });
+  assert.match(text, /Betis vs Como \(🔴 live 41', 1-0\): \*Betis to win\*/);
+});
